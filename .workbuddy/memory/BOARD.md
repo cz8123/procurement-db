@@ -443,3 +443,10 @@
 - **修复**：`renderChips()` 的 Detail 段遍历 `DT_COLS`，对 `dtActive(c.k)` 的列追加 chip：取值勾选显示前 2 个 + `+N`、搜索显示「含『…』」、数值区间显示 `≥/≤`，chip 带 `data-k=dtcol data-col=…`；点击委托调 `clearDtCol(col)` 只清该列。`applyDtPop()` / `clearDtCol()` 都补 `renderChips()` 保持同步。
 - **长文本**：chip 值包 `<span class="chip-v">`，CSS 限宽 260px + 省略号（供应商全称不再把固定栏撑满，横滚可看全文）。全局 chips 也统一包了 chip-v（textContent 不变，测试断言不受影响）。
 - **测试**：`detail_table_check` 58/0（新增「表头筛选在固定栏显示为可移除 chip」+「点 × 清除」2 条）；其余 board 339、snapshot 77、page_tabs 28、geo 45、visual 31、ui_focus 41、grid_sum 14、colfilter 34、perf 11、admin_export 16、import_batch_ui 6 全绿。重导单文件 12.53 MB。
+
+## 69 框架协议 63 行冲突是草稿行假冲突 + 网页导入改末行覆盖（11-30）
+- **用户要求**：把 63 行参考编号新旧列出核对。生成 `exports/框架协议参考编号核对_20261130.xlsx`（63 行，列：合同编号/库里参考编号/文件首行草稿编号/文件末行正式编号/状态/提交日期）。
+- **核对结论**：63 行库里现有参考编号 **100% 等于文件末行（正式行）**、0 行等于首行（草稿行）。根因是 KUBE 导出把「草案+正式」两行按草稿在前排列（协议 63 组、BOM 46 组），且首行状态=草案、参考编号 `FormRef-_Draft_N`、提交日期为空。
+- **真实 bug**：网页导入 `_analyze_rows()` 遇重复主键 `continue` 保留**首行**，与命令行 `apply_import.py`「保留最后一行」相反。若用覆盖模式导入，会把库里正确的正式编号写成 `FormRef-_Draft_*`，打断 PRPO→协议关联（孤儿 7077→8317）。
+- **修复**：`seen_pk` 从 set 改为 `{pk: index}`，重复时 `valid_rows[seen_pk[pkval]] = tuple(row)`（末行覆盖、位置不变、valid 不重复计数），`dup_in_file` 仍计数提示。前端提示文案「仅首条计入」→「以最后一条为准」。单表与批量导入共用该函数，同步修复。
+- **验证**：重新预览真实 28MB 文件，框架协议 63→0、物料清单 46→0 冲突（共消除 109 行假冲突）；`test_import_batch` 25/0（新增 F 段：草稿/正式两行 → valid=1、dup=1、conflict=0、overwrite 不写草稿）；全量看板/管理台回归全绿。

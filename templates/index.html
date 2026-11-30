@@ -2892,7 +2892,7 @@ function renderPreview(rep){
     samp += `<div>金额解析异常样例：</div>`+
       iss.amount_fail.slice(0,8).map(x=>`<div style="font-family:monospace;padding-left:10px;">第${x.line}行 [${esc(x.col)}] = "${esc(x.value)}"</div>`).join("");
   if(iss.dup_in_file&&iss.dup_in_file.length)
-    samp += `<div>文件内重复主键：如 ${iss.dup_in_file.slice(0,5).map(esc).join('、')} …（仅首条导入）</div>`;
+    samp += `<div>文件内重复主键：如 ${iss.dup_in_file.slice(0,5).map(esc).join('、')} …（以最后一条为准）</div>`;
   document.getElementById("previewSamples").innerHTML = samp || `<div style="color:var(--ok)">未发现问题，可放心导入。</div>`;
   document.getElementById("confirmImportBtn").disabled = !canImport;
   document.getElementById("importFootHint").textContent = canImport
@@ -3068,7 +3068,7 @@ async function confirmImport(){
     if(r.skipped_blank_pk) msg += `\n主键为空忽略 ${r.skipped_blank_pk} 行。`;
     if(r.error_rows) msg += `\n列数不符跳过 ${r.error_rows} 行。`;
     if(r.amount_warn) msg += `\n金额解析异常 ${r.amount_warn} 行（已置空）。`;
-    if(r.dup_in_file) msg += `\n文件内重复主键 ${r.dup_in_file} 行（仅首条计入）。`;
+    if(r.dup_in_file) msg += `\n文件内重复主键 ${r.dup_in_file} 行（以最后一条为准）。`;
     // 文件里没对上数据库列的部分，必须在结果里明说，否则会误以为整张映射表都进了库
     const _ignored = (imp.preview && imp.preview.plan && imp.preview.plan.file_cols_not_in_db) || [];
     const _added = r.added_cols || [];

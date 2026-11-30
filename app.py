@@ -3646,7 +3646,10 @@ def _analyze_rows(table, raw_header, rows, delim, kind="csv", sheet=None):
 
         blank_pk_samples, col_mismatch_samples, amount_fail = [], [], []
         dup_in_file = []
-        seen_pk = set()
+        # 同一主键多行：保留**最后一行**（与命令行 apply_import 一致）。
+        # KUBE 导出会把草稿/旧版本排在正式行前面，取首行会把参考编号写成
+        # FormRef-_Draft_*，打断 PRPO→框架协议关联。记录位置以便末行覆盖首行。
+        seen_pk = {}
         counts = {"total": 0, "valid": 0, "blank_pk": 0, "col_mismatch": 0,
                   "amount_warn": 0, "dup_in_file": 0}
         valid_rows = []
@@ -3734,8 +3737,10 @@ def _analyze_rows(table, raw_header, rows, delim, kind="csv", sheet=None):
                 counts["dup_in_file"] += 1
                 if len(dup_in_file) < 10:
                     dup_in_file.append(str(pkval))
+                # 用最后一行覆盖先前那行（位置不变，避免 valid 计数重复）
+                valid_rows[seen_pk[pkval]] = tuple(row)
                 continue
-            seen_pk.add(pkval)
+            seen_pk[pkval] = len(valid_rows)
             counts["valid"] += 1
             valid_rows.append(tuple(row))
 

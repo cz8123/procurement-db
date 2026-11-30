@@ -173,7 +173,30 @@ res = {x["table"]: x for x in r.get("results", [])}
 check("T1 因缺主键失败", res[T1]["ok"] is False and "主键" in res[T1]["error"], res.get(T1))
 check("T2 仍照常写入", res[T2]["ok"] is True and res[T2]["inserted"] == 1, res.get(T2))
 
-print("\n== F. 备份清理 ==")
+print("\n== F. 同主键多行取最后一行（草稿/正式） ==")
+# 同一主键两行：首行是草稿（差异字段被改），末行与库里完全一致 → 应判为「一致」而非「冲突」
+_c = con()
+official = list(_c.execute('SELECT * FROM "%s" WHERE "%s"=?' % (T1, PK1),
+                           (BASE1[1][i_pk1],)).fetchone())
+_c.close()
+draft = list(official); draft[i2] = "FormRef-_Draft_TEST"
+dupxlsx = make_xlsx({T1: (S1, H1, [draft, official])})
+pv = post("/api/import-batch-preview", dupxlsx).get_json()
+s1 = [x for x in pv["sheets"] if x["table"] == T1][0]
+check("重复主键预览：valid 不重复计数、dup 标记、冲突按末行算为 0",
+      s1["valid"] == 1 and s1["rows"] == 2 and s1.get("dup_in_file") == 1 and
+      s1["conflict"] == 0 and s1["same"] == 1, s1)
+r = post("/api/import-batch", dupxlsx, [T1], "overwrite").get_json()
+res = r["results"][0]
+check("写入用末行：覆盖 0 行（没有把草稿写进库）",
+      res.get("ok") and res.get("updated") == 0, res)
+c = con()
+v = c.execute('SELECT "%s" FROM "%s" WHERE "%s"=?' % (d1, T1, PK1),
+              (BASE1[1][i_pk1],)).fetchone()[0]
+c.close()
+check("库里字段仍是正式值（未被草稿覆盖）", v == official[i2], (v, official[i2]))
+
+print("\n== G. 备份清理 ==")
 if os.path.exists(COPY):
     os.remove(COPY)
 
