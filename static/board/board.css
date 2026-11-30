@@ -365,6 +365,8 @@ body{ padding-left:var(--nav-w); }
   border-radius:0; padding:0 3px 0 6px; font-size:11px; line-height:1.6;
 }
 .chip b{ font-weight:600; color:var(--ink-2); margin-right:2px; }
+/* 取值文本限宽省略（供应商等长名称不把筛选栏撑满）；全文可横向滚动查看 */
+.chip-v{ display:inline-block; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
 .chip button{
   border:0; background:transparent; color:var(--muted); cursor:pointer;
   font-size:14px; line-height:1; padding:0 2px;

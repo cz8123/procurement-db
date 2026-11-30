@@ -625,26 +625,46 @@
     var box = $('#chips'), out = [];
     FDEFS.forEach(function (f) {
       chipSel(f.k).forEach(function (c) {
-        out.push('<span class="chip"><b>' + f.name + '</b>' + esc(c.label) +
-          '<button data-k="' + f.k + '" data-v="' + esc(c.label) + '" title="Remove">×</button></span>');
+        out.push('<span class="chip"><b>' + f.name + '</b><span class="chip-v">' + esc(c.label) +
+          '</span><button data-k="' + f.k + '" data-v="' + esc(c.label) + '" title="Remove">×</button></span>');
       });
     });
     /* 不在 FDEFS 里的筛选（如 Sub-category）也要能看见并移除 */
     Object.keys(EXTRA_CHIP_LABEL).forEach(function (k) {
       if (FDEFS.some(function (f) { return f.k === k; })) return;
       (S.sel[k] || []).forEach(function (v) {
-        out.push('<span class="chip"><b>' + EXTRA_CHIP_LABEL[k] + '</b>' + esc(v) +
-          '<button data-k="' + k + '" data-v="' + esc(v) + '" title="Remove">×</button></span>');
+        out.push('<span class="chip"><b>' + EXTRA_CHIP_LABEL[k] + '</b><span class="chip-v">' + esc(v) +
+          '</span><button data-k="' + k + '" data-v="' + esc(v) + '" title="Remove">×</button></span>');
       });
     });
     box.innerHTML = out.join('');
-    /* Detail 页顶部的固定筛选栏：全局条件 + Detail 自己的日期范围 */
+    /* Detail 页顶部的固定筛选栏：全局条件 + Detail 自己的日期范围 + 表头列筛选 */
     var dt = $('#dtChips'), dtOut = out.slice();
     if (dt) {
       if (S.detail && (S.detail.from || S.detail.to)) {
         var dr = (S.detail.from || '…') + ' ~ ' + (S.detail.to || '…');
-        dtOut.push('<span class="chip"><b>Date</b>' + esc(dr) +
-          '<button data-k="dtrange" title="Clear date range">×</button></span>');
+        dtOut.push('<span class="chip"><b>Date</b><span class="chip-v">' + esc(dr) +
+          '</span><button data-k="dtrange" title="Clear date range">×</button></span>');
+      }
+      /* 表头漏斗筛选（取值勾选 / 搜索 / 数值区间）存在 S.detail 里，
+         与全局 S.sel 是两套状态 —— 必须单独列出，否则「筛了供应商却看不到」。 */
+      var d = S.detail;
+      if (d) {
+        DT_COLS.forEach(function (c) {
+          if (!dtActive(c.k)) return;
+          var bits = [];
+          if (d.f[c.k] && d.f[c.k].length) {
+            var vals = d.f[c.k];
+            bits.push(vals.length > 2 ? vals.slice(0, 2).join('、') + ' +' + (vals.length - 2) : vals.join('、'));
+          }
+          if (d.q[c.k]) bits.push('含「' + d.q[c.k] + '」');
+          if (d.min[c.k] !== undefined && d.min[c.k] !== '') bits.push('≥' + d.min[c.k]);
+          if (d.max[c.k] !== undefined && d.max[c.k] !== '') bits.push('≤' + d.max[c.k]);
+          dtOut.push('<span class="chip"><b>' + esc(c.t) + '</b><span class="chip-v">' +
+            esc(bits.join(' · ')) + '</span>' +
+            '<button data-k="dtcol" data-col="' + esc(c.k) +
+            '" title="Clear ' + esc(c.t) + ' column filter">×</button></span>');
+        });
       }
       dt.innerHTML = dtOut.join('');
       var empty = $('#dtFbarEmpty');
@@ -1782,6 +1802,12 @@
         if ($('#dtFrom')) $('#dtFrom').value = '';
         if ($('#dtTo')) $('#dtTo').value = '';
         saveView(); renderChips(); loadDetail();
+        return;
+      }
+      /* Detail 表头列筛选 chip：清掉这一列，不动其它列与全局筛选 */
+      if (k === 'dtcol') {
+        clearDtCol(b.dataset.col);
+        renderChips();
         return;
       }
       /* 下钻态移除 method → 整个下钻退出，回采购方式层 */
@@ -3712,12 +3738,13 @@
     d.page = 1;
     closeDtPop();
     renderDtHead();
+    renderChips();   /* 顶部固定筛选栏同步显示这一列的筛选 */
     loadDetail();
   }
   function clearDtCol(key) {
     var d = S.detail;
     delete d.q[key]; delete d.f[key]; delete d.min[key]; delete d.max[key];
-    d.page = 1; closeDtPop(); renderDtHead(); loadDetail();
+    d.page = 1; closeDtPop(); renderDtHead(); renderChips(); loadDetail();
   }
   /** 明细树「全展开 / 全收起」：四层键的全集来自 renderDetail 落下的 S.detail.keys */
   /* 全展开只展到「类目」这一层：区域 + 城市 + 公司 + 类目 = 几百行，瞬间完成。

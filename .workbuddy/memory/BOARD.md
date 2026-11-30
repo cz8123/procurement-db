@@ -437,3 +437,9 @@
 - **Detail 顶部固定筛选栏**：`templates/board.html` 在 `#pgDetail` 内、`.dt-card` 前加 `.dt-fbar#dtFbar`（`当前筛选` 标签 + `#dtChips` + `#dtFbarEmpty`），与卡片平级、不随表格滚动，恒定 30px。`board.js` 的 `renderChips()` 同步写 #chips 与 #dtChips，后者额外加 Detail 日期范围 chip（`data-k=dtrange`）；chip 移除委托从 `#chips` 改到 `document`（限定 `.chips button[data-k]`），dtrange 只清日期不动全局；日期 change / dtReset 都触发 renderChips。
 - **测试作用域修正**：新增 #dtChips 后全局 `.chip` 计数翻倍，`board_check`/`snapshot_check`/`visual_tools_check` 里 `document.querySelectorAll('.chip')` 与 `count('.chip')` 全部限定为 `#chips .chip`（32 处）。detail 56/0（新增固定栏 2 条断言）、import_batch_ui 6/0、board 339、snapshot 77、page_tabs 28、geo 45、visual 31、ui_focus 41、grid_sum 14、colfilter 34、perf 11、admin_export 16 全绿。
 - **交付**：重导 `exports/采购看板_单文件_20261130.html`（12.53 MB，含 Detail 固定栏）。离线端同样三页签、无 Geo。
+
+## 68 Detail 表头列筛选也进顶部固定栏（11-30）
+- **用户反馈**：「Detail 筛选了供应商，但是没有显示」——表头漏斗筛选存在 `S.detail.f/q/min/max`，与全局 `S.sel` 是两套状态，固定栏只渲染了全局 chips 与日期，故看不到。
+- **修复**：`renderChips()` 的 Detail 段遍历 `DT_COLS`，对 `dtActive(c.k)` 的列追加 chip：取值勾选显示前 2 个 + `+N`、搜索显示「含『…』」、数值区间显示 `≥/≤`，chip 带 `data-k=dtcol data-col=…`；点击委托调 `clearDtCol(col)` 只清该列。`applyDtPop()` / `clearDtCol()` 都补 `renderChips()` 保持同步。
+- **长文本**：chip 值包 `<span class="chip-v">`，CSS 限宽 260px + 省略号（供应商全称不再把固定栏撑满，横滚可看全文）。全局 chips 也统一包了 chip-v（textContent 不变，测试断言不受影响）。
+- **测试**：`detail_table_check` 58/0（新增「表头筛选在固定栏显示为可移除 chip」+「点 × 清除」2 条）；其余 board 339、snapshot 77、page_tabs 28、geo 45、visual 31、ui_focus 41、grid_sum 14、colfilter 34、perf 11、admin_export 16、import_batch_ui 6 全绿。重导单文件 12.53 MB。

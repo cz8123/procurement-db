@@ -450,6 +450,24 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     }, 8000, 'filter 西区 applied');
     chk('搜索后筛选命中西区', true);
 
+    /* 表头列筛选要显示在顶部固定栏（用户 11-30：筛了供应商却没显示） */
+    const colChip = await page.evaluate(() => {
+      const c = document.getElementById('dtChips');
+      return {
+        text: c.textContent.replace(/\s+/g, ' ').trim(),
+        has: !!c.querySelector('button[data-k=dtcol][data-col=region]'),
+        hidden: document.getElementById('dtFbarEmpty').hidden,
+        w: Math.round(c.querySelector('.chip-v').getBoundingClientRect().width)
+      };
+    });
+    chk('表头筛选在固定栏显示为可移除 chip',
+      colChip.has && /Region/.test(colChip.text) && /西区/.test(colChip.text) &&
+      colChip.hidden && colChip.w <= 261, colChip);
+    await page.click('#dtChips button[data-k=dtcol][data-col=region]');
+    await waitFor(page, () => !document.querySelector('#dtChips button[data-k=dtcol]') &&
+      !document.querySelector('.dt-funnel.on'), 8000, 'dtcol chip clear');
+    chk('点固定栏 × 清除列筛选', true);
+
     console.log('=== 3b. 表头取值全选 ===');
     await page.click('#dtReset');
     await sleep(700);
