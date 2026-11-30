@@ -260,7 +260,7 @@ async function waitFor(pg, fn, timeout, label) {
     await page.click('.fdrop[data-k=category] .fd-btn');
     await sleep(200);
     await page.click('.fdrop[data-k=category] .fpop-b label');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       9000, '筛选生效');
     chk('勾选类别 → chip 出现', /Category/.test(await num('.chip') || ''));
@@ -268,7 +268,7 @@ async function waitFor(pg, fn, timeout, label) {
     chk('勾选类别 → 金额变化', a1 !== AMT0, a1);
     await page.keyboard.press('Escape');
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0, 8000, '重置');
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, '重置');
     chk('重置回到全量', (await num('.kpi[data-k=amount] .k-val')) === AMT0);
 
     await page.select('#fySel', 'FY2526');
@@ -397,15 +397,15 @@ async function waitFor(pg, fn, timeout, label) {
         .find(x => x.value === 'Frame Contract');
       i.click();
     });
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 2 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 2 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent.trim() !== window.__OA0,
       10000, 'offline reason filter');
     const oChips = await page.evaluate(() =>
-      [...document.querySelectorAll('.chip')].map(e => e.textContent.trim()));
+      [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()));
     chk('离线：勾选理由 → chip 用聚合名 + 金额联动（原始值由垫片本地复算）',
       oChips.some(c => /Exemption Reason/.test(c) && /Frame Contract/.test(c)), oChips);
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0 &&
       !document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]') &&
       document.querySelectorAll('.fdrop').length === 6, 9000, 'offline reason reset');
     chk('离线：Reset 后理由段消失、筛选条仍是 6 个切片器', true);

@@ -526,6 +526,30 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       document.getElementById('fySel').value === ''),
       await page.$eval('#fySel', e => e.value));
 
+    /* 固定筛选信息栏：与表格卡片平级、不随表格滚动，显示当前全局筛选 + Detail 日期 */
+    const fbar = await page.evaluate(() => {
+      const b = document.getElementById('dtFbar'), c = document.getElementById('dtChips');
+      const card = document.querySelector('#pgDetail .dt-card');
+      return {
+        exists: !!b, h: Math.round(b.getBoundingClientRect().height),
+        aboveCard: b.getBoundingClientRect().bottom <= card.getBoundingClientRect().top + 1,
+        chipText: c.textContent.replace(/\s+/g, ' ').trim(),
+        dateChip: !!c.querySelector('button[data-k=dtrange]'),
+        emptyHidden: document.getElementById('dtFbarEmpty').hidden
+      };
+    });
+    chk('Detail 顶部有固定筛选栏，显示日期范围且位于卡片上方',
+      fbar.exists && fbar.h >= 28 && fbar.aboveCard && fbar.dateChip &&
+      /2026-11-01/.test(fbar.chipText) && /2026-11-15/.test(fbar.chipText) && fbar.emptyHidden,
+      fbar);
+    /* 点固定栏里的 × 清日期，不该动全局筛选 */
+    await page.click('#dtChips button[data-k=dtrange]');
+    await waitFor(page, () => !document.querySelector('#dtChips button[data-k=dtrange]') &&
+      document.getElementById('dtFbarEmpty').hidden === false, 8000, 'dt date chip clear');
+    chk('固定栏 × 清除日期后回落到「全部数据」', await page.evaluate(() =>
+      !document.getElementById('dtFrom').value && !document.getElementById('dtTo').value &&
+      !document.getElementById('dtFbarEmpty').hidden));
+
     const xyr = await page.evaluate(async () => {
       const a = await (await fetch('/api/board/detail?dateFrom=2026-03-01&dateTo=2026-09-30')).json();
       const b = await (await fetch('/api/board/detail?fy=FY2627&dateFrom=2026-07-01&dateTo=2026-09-30')).json();

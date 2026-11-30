@@ -1331,12 +1331,12 @@
       <div class="field">
         <label>导入方式</label>
         <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;">
-          <label style="cursor:pointer;"><input type="radio" name="importMode" value="append" checked
-            onchange="onImportMode()"> 追加到现有数据表</label>
+          <label style="cursor:pointer;"><input type="radio" name="importMode" value="batch" checked
+            onchange="onImportMode()"> 整本 Excel 一次导入（自动识别全部工作表）</label>
+          <label style="cursor:pointer;"><input type="radio" name="importMode" value="append"
+            onchange="onImportMode()"> 追加到现有数据表（单表 / CSV）</label>
           <label style="cursor:pointer;"><input type="radio" name="importMode" value="newdim"
             onchange="onImportMode()"> 新建一张独立维度表</label>
-          <label style="cursor:pointer;"><input type="radio" name="importMode" value="batch"
-            onchange="onImportMode()"> 整本 Excel 一次导入（自动识别全部工作表）</label>
         </div>
       </div>
       <div id="batchModeBox" style="display:none;">
@@ -2626,8 +2626,8 @@ async function openImport(){
   const _bt = document.querySelector("#batchTable tbody"); if(_bt) _bt.innerHTML = "";
   document.getElementById("confirmImportBtn").disabled = true;
   document.getElementById("previewHint").textContent = "";
-  const _ar = document.querySelector('input[name=importMode][value=append]');
-  if(_ar) _ar.checked = true;
+  const _bm = document.querySelector('input[name=importMode][value=batch]');
+  if(_bm) _bm.checked = true;
   document.getElementById("newPreviewBox").style.display = "none";
   document.getElementById("confirmImportBtn").textContent = "② 确认导入";
   onImportMode();

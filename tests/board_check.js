@@ -158,24 +158,24 @@ async function waitFor(pg, fn, timeout, label, arg) {
     console.log('=== 4. 交叉筛选 ===');
     await page.evaluate(() => document.querySelector('#chMonthly rect.seg').dispatchEvent(
       new MouseEvent('click', { bubbles: true })));
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       8000, 'region chip + amount');
     const a1 = await num('.kpi[data-k=amount] .k-val');
-    chk('点区域柱 → 1 个 chip', await count('.chip') === 1);
+    chk('点区域柱 → 1 个 chip', await count('#chips .chip') === 1);
     chk('点区域柱 → 金额跟着变', a1 !== k0.amount, a1);
     chk('chip 标注 Region', /Region/.test(await num('.chip') || ''));
 
     await page.evaluate(() => document.querySelector('#chPareto rect.pbar').dispatchEvent(
       new MouseEvent('click', { bubbles: true })));
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 2, 6000, 'cat chip');
-    chk('点帕累托柱 → 叠加筛选', await count('.chip') === 2);
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 2, 6000, 'cat chip');
+    chk('点帕累托柱 → 叠加筛选', await count('#chips .chip') === 2);
 
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0,
       8000, 'reset');
-    chk('重置 → chip 清空', await count('.chip') === 0);
+    chk('重置 → chip 清空', await count('#chips .chip') === 0);
     chk('重置 → 金额复原', await num('.kpi[data-k=amount] .k-val') === k0.amount);
 
     console.log('=== 5. 环形筛选 ===');
@@ -196,7 +196,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('找到环形扇区可点坐标', pt !== null);
     if (pt) {
       await page.mouse.click(pt.x, pt.y);
-      await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+      await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
         document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
         8000, 'exp chip + amount');
       chk('点扇区 → Expense Type chip', /Expense Type/.test(await num('.chip') || ''));
@@ -220,7 +220,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const drill1 = await page.evaluate(() => ({
       title: document.getElementById('mDonutTitle').textContent,
       keys: [...document.querySelectorAll('#chMethodDonut [data-exp]')].map(e => e.dataset.exp),
-      chips: document.querySelectorAll('.chip').length,
+      chips: document.querySelectorAll('#chips .chip').length,
       back: !document.querySelector('.v-back[data-clear=method]').hidden
     }));
     console.log('    ' + JSON.stringify(drill1));
@@ -235,11 +235,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
     /* 第二层点一个理由 → 交叉筛选（方式 + 理由两个 chip） */
     const mdBefore = await page.$eval('.kpi[data-k=amount] .k-val', e => e.textContent.trim());
     await pickSeg('Frame Contract');
-    await waitFor(page, t => document.querySelectorAll('.chip').length === 2 &&
+    await waitFor(page, t => document.querySelectorAll('#chips .chip').length === 2 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent.trim() !== t,
       10000, 'reason filter', mdBefore);
     const reasonChips = await page.evaluate(() =>
-      [...document.querySelectorAll('.chip')].map(e => e.textContent.trim()));
+      [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()));
     const mdAfter = await num('.kpi[data-k=amount] .k-val');
     chk('点理由 → Method + Exemption Reason 两个 chip',
       reasonChips.some(c => /Procurement Method/.test(c) && /SS-Exempt/.test(c)) &&
@@ -251,7 +251,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await page.evaluate(() => document.querySelector('.v-back[data-clear=method]').click());
     await waitFor(page, () => /Spend by Method/.test(
       document.getElementById('mDonutTitle').textContent) &&
-      document.querySelectorAll('.chip').length === 0, 10000, 'exit drill');
+      document.querySelectorAll('#chips .chip').length === 0, 10000, 'exit drill');
     chk('返回退出下钻并清空筛选', await page.evaluate(() =>
       document.querySelector('.v-back[data-clear=method]').hidden));
 
@@ -270,11 +270,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
 
     /* 非单一来源方式（Quotation）仍走普通交叉筛选 */
     await pickSeg('Quotation');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       /Procurement Method/.test(document.querySelector('.chip').textContent), 8000, 'quotation chip');
     chk('其它采购方式仍为普通筛选', true);
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0, 6000, 'reset2');
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 6000, 'reset2');
 
     console.log('=== 5x. 单一来源理由 = Method 下拉里的第二段（同 Region→Company） ===');
     /* 每次操作前确保 Method 下拉是开着的（点 chip / Reset 会顺手关掉所有下拉） */
@@ -328,11 +328,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await page.evaluate(sel => {
       [...document.querySelectorAll(sel)].find(x => x.value === 'Frame Contract').click();
     }, MSEC('exempt_reason'));
-    await waitFor(page, t => document.querySelectorAll('.chip').length === 2 &&
+    await waitFor(page, t => document.querySelectorAll('#chips .chip').length === 2 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent.trim() !== t,
       10000, 'slicer reason filter', rAmt0);
     const rChips = await page.evaluate(() =>
-      [...document.querySelectorAll('.chip')].map(e => e.textContent.trim()));
+      [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()));
     const rAmt1 = await num('.kpi[data-k=amount] .k-val');
     chk('勾选理由 → chip 显示聚合名 + 整页金额联动（写原始值才不会 0 行）',
       rChips.some(c => /Exemption Reason/.test(c) && /Frame Contract/.test(c)) &&
@@ -345,11 +345,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
 
     await page.evaluate(() =>
       document.querySelector('.chip button[data-k=exempt_reason]').click());
-    await waitFor(page, t => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, t => document.querySelectorAll('#chips .chip').length === 1 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent.trim() !== t,
       10000, 'reason chip remove', rAmt1);
     chk('移除理由 chip → 只剩 Method chip、金额回升',
-      (await count('.chip')) === 1 &&
+      (await count('#chips .chip')) === 1 &&
       (await num('.kpi[data-k=amount] .k-val')) !== rAmt1);
 
     /* 换成 SS-Non Exempt → 字段换成了「单一来源采购理由」 */
@@ -395,7 +395,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
       box.lastBottom <= box.popBottom + 1 && box.h >= 90, box);
 
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0 &&
       !document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]') &&
       !document.querySelector('.fdrop[data-k=method] .fsec[data-k=single_reason]') &&
       document.querySelectorAll('.fdrop').length === 6, 9000, 'reason reset');
@@ -449,7 +449,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await sleep(200);
     chk('下拉已展开', await page.$eval('.fdrop[data-k=category]', e => e.classList.contains('open')));
     await page.click('.fdrop[data-k=category] .fpop-b label');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1, 6000, 'cat dropdown');
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1, 6000, 'cat dropdown');
     chk('勾选 → chip 出现', /Category/.test(await num('.chip') || ''));
     chk('勾选 → 按钮显示取值', (await num('.fdrop[data-k=category] .fd-val')) === 'Accessory');
     chk('勾选 → 面板保持展开',
@@ -457,7 +457,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await page.keyboard.press('Escape');   // 收起浮层，否则 .fpop 盖住 chip 的 ×
     await sleep(150);
     await page.click('.chip button');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0,
       8000, 'chip remove');
     chk('点 chip × → 撤销筛选', await num('.kpi[data-k=amount] .k-val') === k0.amount);
@@ -689,7 +689,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
       5000, 'category search clear');
 
     await page.evaluate(() => document.querySelector('#chCat .cd-row').click());
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       document.querySelectorAll('#chCat .cd-row.dv').length > 0,
       10000, 'cat table chip + dim');
     chk('点明细行 → 类别 chip', /Category/.test(await num('.chip') || ''),
@@ -699,7 +699,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
       await count('#chCat .cd-row') === 11 && await count('#chCat .cd-row.dv') === 10,
       { rows: await count('#chCat .cd-row'), dim: await count('#chCat .cd-row.dv') });
     await page.evaluate(() => document.querySelector('#chCat .cd-row').click());
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0 &&
       document.querySelectorAll('#chCat .cd-row.dv').length === 0,
       8000, 'cat table reset');
     chk('再点一次取消筛选', await count('#chCat .cd-row') === 11,
@@ -712,7 +712,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
       const tr = document.querySelector('#chCat tr.cd-subrow[data-subcat]');
       const v = tr.dataset.subcat; tr.click(); return v;
     });
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       /Sub-category/.test(document.querySelector('.chip').textContent),
       10000, 'sub chip');
     /* 11-26：子类别改成 Detail 那种树行（缩进 └、各列对齐） */
@@ -735,9 +735,9 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('被选子类别行高亮',
       await count('#chCat tr.cd-subrow.on') === 1, await count('#chCat tr.cd-subrow.on'));
     await page.evaluate(() => document.querySelector('#chCat tr.cd-subrow.on').click());
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0,
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0,
       8000, 'sub reset');
-    chk('再点一次取消子类别筛选', (await count('.chip')) === 0 &&
+    chk('再点一次取消子类别筛选', (await count('#chips .chip')) === 0 &&
       (await count('#chCat tr.cd-subrow.on')) === 0);
 
     /* 11-26：类别表头上方的「展开全部 / 收起全部」工具条 */
@@ -1162,7 +1162,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await page.evaluate(() => document.querySelector('.fdrop[data-k=category] .fd-btn').click());
     await sleep(220);
     await page.evaluate(() => document.querySelector('.fdrop[data-k=category] .fpop-b label').click());
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       8000, 'filter applied');
     await page.evaluate(() => document.querySelector('.spec-btn[data-spec=global]').click());

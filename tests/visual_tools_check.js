@@ -89,12 +89,12 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     chk('类别层有柱子', pbase.n > 1, pbase);
     await page.evaluate(() => document.querySelector('#chPareto rect.pbar')
       .dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1 &&
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       document.querySelectorAll('#chPareto rect.pbar.dv').length > 0, 10000, 'pareto chip + dim');
     const phl = await page.evaluate(() => ({
       bars: document.querySelectorAll('#chPareto rect.pbar').length,
       dim: document.querySelectorAll('#chPareto rect.pbar.dv').length,
-      chips: [...document.querySelectorAll('.chip')].map(e => e.textContent.trim()),
+      chips: [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()),
       up: !!([...document.querySelectorAll('.v-back')]
         .find(e => e.dataset.clear === 'category' && !e.hidden))
     }));
@@ -157,7 +157,7 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
 
     /* 第 4 步留下的 category 筛选只命中 1 行，展开测试要先清掉 */
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0, 8000, 'reset before expand');
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, 'reset before expand');
     await sleep(600);
 
     console.log('=== 5. 类目明细：展开所有下一级 ===');
@@ -212,7 +212,7 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
 
     await page.evaluate(() => document.querySelector('#chPareto rect.pbar')
       .dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 1, 10000, 'filter chip');
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1, 10000, 'filter chip');
     await waitFor(page, () => document.querySelectorAll('#chPareto rect.pbar').length === 1,
       8000, 'filter collapse');
     const filterMode = await page.evaluate(() => ({
@@ -225,9 +225,9 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     /* 收尾：恢复突出显示 + 清筛选 */
     await page.evaluate(() => document.querySelector('.v-hl').click());
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.chip').length === 0, 8000, 'reset');
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, 'reset');
     chk('重置后无残留 chip 与淡化',
-      await page.evaluate(() => document.querySelectorAll('.chip').length === 0 &&
+      await page.evaluate(() => document.querySelectorAll('#chips .chip').length === 0 &&
         document.querySelectorAll('#chPareto rect.pbar.dv').length === 0));
 
     console.log('=== 7. 无 JS / 请求错误 ===');

@@ -638,6 +638,18 @@
       });
     });
     box.innerHTML = out.join('');
+    /* Detail 页顶部的固定筛选栏：全局条件 + Detail 自己的日期范围 */
+    var dt = $('#dtChips'), dtOut = out.slice();
+    if (dt) {
+      if (S.detail && (S.detail.from || S.detail.to)) {
+        var dr = (S.detail.from || '…') + ' ~ ' + (S.detail.to || '…');
+        dtOut.push('<span class="chip"><b>Date</b>' + esc(dr) +
+          '<button data-k="dtrange" title="Clear date range">×</button></span>');
+      }
+      dt.innerHTML = dtOut.join('');
+      var empty = $('#dtFbarEmpty');
+      if (empty) empty.hidden = dtOut.length > 0;
+    }
     updateBacks();
   }
 
@@ -1759,11 +1771,19 @@
       if (!e.target.closest('.fdrop')) $$('.fdrop').forEach(function (d) { d.classList.remove('open'); });
     });
 
-    // chips 移除
-    $('#chips').addEventListener('click', function (e) {
-      var b = e.target.closest('button[data-k]');
+    // chips 移除（Overview 与 Detail 固定栏共用一套委托）
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('.chips button[data-k]');
       if (!b) return;
       var k = b.dataset.k, v = b.dataset.v;
+      /* Detail 日期范围 chip：只清日期，不动全局筛选 */
+      if (k === 'dtrange') {
+        S.detail.from = ''; S.detail.to = '';
+        if ($('#dtFrom')) $('#dtFrom').value = '';
+        if ($('#dtTo')) $('#dtTo').value = '';
+        saveView(); renderChips(); loadDetail();
+        return;
+      }
       /* 下钻态移除 method → 整个下钻退出，回采购方式层 */
       if (S.methodDrill && k === 'method') {
         S.methodDrill = null;
@@ -3798,7 +3818,7 @@
           S.fy = ''; cleared = true;
           if ($('#fySel')) $('#fySel').value = '';
         }
-        saveView();
+        saveView(); renderChips();
         if (cleared) loadAll(); else loadDetail();
       });
     });
@@ -3806,6 +3826,7 @@
       var d = S.detail;
       d.q = {}; d.f = {}; d.min = {}; d.max = {}; d.page = 1;
       d.from = ''; d.to = '';
+      renderChips();
       if ($('#dtFrom')) $('#dtFrom').value = '';
       if ($('#dtTo')) $('#dtTo').value = '';
       /* 日期清空后财年不再有「空白」的理由：回到最新财年 */

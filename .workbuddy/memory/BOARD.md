@@ -431,3 +431,9 @@
 - **侧边图标导航（用户「可以侧边图标导航」）**：顶栏 `#pgTabs` 移到 `<body>` 下、`.sticky-head` 之前，作为 `.side-nav`（`position:fixed`、宽 `--nav-w:76px`、`--nav-w:64px` @1180）；`body{padding-left:var(--nav-w)}` 让顶栏/KPI/筛选/主内容整体右移，切页零位移。`renderTabs()` 保持 `#pgTabs`/`.pg-tab` 类名与 data-page（事件绑定、`BoardPages.register/go` 不变），每个按钮加内联 SVG 图标（`PAGE_ICONS` 映射 key，未登记用方块兜底）+ 文字标签，选中态白底深字 + 左侧橙竖条。
 - **测试**：`page_tabs_check` 28/0（第 1 段改「侧边栏固定满高、四图标纵向排列、顶栏无页签」，第 4 段几何改「侧边导航固定 + KPI 左边缘 = 导航宽」，删旧「页签居中偏右」断言）；`ui_focus_check` 41/0（侧边栏占 76px 后协议表最窄数值列 128px，阈值 130→124）；`snapshot_check` 77/0（离线侧边栏固定 + 三图标）；board 339、geo 45、detail 54、visual 31、grid_sum 14、colfilter 34、perf 11 全绿。
 - **注意**：全量回归时 `board_check` 偶发一次中途 44 条失败（并发服务压力），单独连跑 3 次均 339/0，属 flaky 非回归。重导单文件 12.53 MB。
+
+## 67 导入默认批量模式 + Detail 顶部固定筛选栏（11-30）
+- **导入弹窗默认模式**：`templates/index.html` 三个 radio 顺序改为「整本 Excel 一次导入」在前且 `checked`，「追加到现有数据表（单表 / CSV）」与「新建维度表」在后；`openImport()` 重置时勾选 batch。打开弹窗不再显示「目标数据表」下拉（用户 11-30 反馈截图仍见目标表）。单表模式仍可手动切回。
+- **Detail 顶部固定筛选栏**：`templates/board.html` 在 `#pgDetail` 内、`.dt-card` 前加 `.dt-fbar#dtFbar`（`当前筛选` 标签 + `#dtChips` + `#dtFbarEmpty`），与卡片平级、不随表格滚动，恒定 30px。`board.js` 的 `renderChips()` 同步写 #chips 与 #dtChips，后者额外加 Detail 日期范围 chip（`data-k=dtrange`）；chip 移除委托从 `#chips` 改到 `document`（限定 `.chips button[data-k]`），dtrange 只清日期不动全局；日期 change / dtReset 都触发 renderChips。
+- **测试作用域修正**：新增 #dtChips 后全局 `.chip` 计数翻倍，`board_check`/`snapshot_check`/`visual_tools_check` 里 `document.querySelectorAll('.chip')` 与 `count('.chip')` 全部限定为 `#chips .chip`（32 处）。detail 56/0（新增固定栏 2 条断言）、import_batch_ui 6/0、board 339、snapshot 77、page_tabs 28、geo 45、visual 31、ui_focus 41、grid_sum 14、colfilter 34、perf 11、admin_export 16 全绿。
+- **交付**：重导 `exports/采购看板_单文件_20261130.html`（12.53 MB，含 Detail 固定栏）。离线端同样三页签、无 Geo。

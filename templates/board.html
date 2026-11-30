@@ -243,6 +243,13 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
 <!-- 第二页：Detail 大表格（每列可搜索 / 筛选 / 排序） -->
 <main class="page" id="pgDetail" hidden>
+  <!-- 固定筛选信息栏：与 Overview 的 chips 同步，显示当前全局筛选；
+       Detail 自己的日期/列筛选另在卡片头显示。放在滚动容器外、卡片之上。 -->
+  <div class="dt-fbar" id="dtFbar">
+    <span class="dt-fbar-t">当前筛选</span>
+    <div class="chips" id="dtChips"></div>
+    <span class="dt-fbar-empty" id="dtFbarEmpty">全部数据（未设置筛选）</span>
+  </div>
   <section class="card dt-card">
     <div class="card-h">
       <h2>Detail</h2>
