@@ -206,6 +206,8 @@ SNAP_CSS = """
 }
 .snap-badge b{ color:#fff; font-weight:700; }
 .snap-badge span{ color:#9DB7D2; margin-left:6px; }
+/* 离线文件没有后端，重建底表按钮不显示 */
+#btnRebuild{display:none!important;}
 """
 
 

@@ -17,6 +17,7 @@ import json
 import os
 import sqlite3
 import time
+from decimal import Decimal, ROUND_HALF_UP
 
 from flask import Blueprint, Response, jsonify, request
 from werkzeug.datastructures import MultiDict
@@ -350,7 +351,10 @@ def _median_days(c, where, params):
            '  ) WHERE t IS NOT NULL'
            ') WHERE rn IN ((n + 1) / 2, (n + 2) / 2)') % where
     v = c.execute(sql, params).fetchone()[0]
-    return round(v, 2) if v is not None else None
+    # 与离线快照的 num()（Math.round(x*100)/100）同为四舍五入；
+    # Python round() 是银行家舍入，3.175 会变 3.17，导致在线/离线 KPI 差 0.01
+    return float(Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) \
+        if v is not None else None
 
 
 # ------------------------------------------------------------------ options

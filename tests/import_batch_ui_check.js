@@ -38,6 +38,58 @@ const chk = (name, ok, extra) => {
     chk('确认按钮文案为批量导入', /批量导入/.test(m.btn), m.btn);
     chk('文件提示语为整本导入说明', /KUBE|自动识别/.test(m.hint), m.hint);
 
+    const cm = await p.evaluate(() => ({
+      checked: [...document.querySelectorAll('input[name=conflictMode]')]
+        .filter(x => x.checked).map(x => x.value),
+      overwriteLabel: document.querySelector('input[name=conflictMode][value=overwrite]')
+        .closest('label').textContent.trim(),
+      hint: document.getElementById('importFootHint').textContent.trim(),
+    }));
+    chk('冲突处理默认选中覆盖', cm.checked.length === 1 && cm.checked[0] === 'overwrite', cm);
+    chk('覆盖选项标注为默认', /默认/.test(cm.overwriteLabel), cm);
+    chk('默认提示语说明整行覆盖', /整行替换/.test(cm.hint), cm);
+
+    const ip0 = await p.evaluate(() => ({
+      hidden: document.getElementById('importProgress').style.display === 'none',
+      hasTrack: !!document.getElementById('ipBar') && !!document.getElementById('ipPct'),
+    }));
+    chk('进度条初始隐藏且结构完整', ip0.hidden && ip0.hasTrack, ip0);
+    const ip1 = await p.evaluate(() => {
+      ipShow('解析工作表', 55);
+      const a = { shown: document.getElementById('importProgress').style.display,
+                  phase: document.getElementById('ipPhase').textContent,
+                  pct: document.getElementById('ipPct').textContent,
+                  width: document.getElementById('ipBar').style.width };
+      ipHide();
+      return { a, hidden: document.getElementById('importProgress').style.display === 'none' };
+    });
+    chk('进度条可显示阶段与百分比并收起',
+      ip1.a.shown === 'block' && ip1.a.phase === '解析工作表' &&
+      ip1.a.pct === '55%' && ip1.a.width === '55%' && ip1.hidden, ip1);
+
+    const stream = await p.evaluate(async () => {
+      const Real = window.XMLHttpRequest;
+      let url = '';
+      window.XMLHttpRequest = class {
+        constructor() { this.upload = {}; this.responseText = ''; }
+        open(m, u) { url = u; }
+        send() {
+          this.responseText = 'event: progress\ndata: {"pct":50,"msg":"解析中"}\n\n'
+            + 'event: result\ndata: {"ok":true,"v":7}\n\n';
+          if (this.onprogress) this.onprogress();
+        }
+      };
+      const events = [];
+      let out = null;
+      try {
+        out = await apiStream('/api/import-preview', new FormData(), x => events.push(x));
+      } finally { window.XMLHttpRequest = Real; }
+      return { url, events, out };
+    });
+    chk('流式接口带 stream=1 并能解析进度与结果',
+      /stream=1$/.test(stream.url) && stream.events.length === 1 &&
+      stream.events[0].pct === 50 && stream.out && stream.out.v === 7, stream);
+
     // 切回单表模式仍能看到目标表（保留 CSV / 单表导入能力）
     await p.evaluate(() => {
       const r = document.querySelector('input[name=importMode][value=append]');

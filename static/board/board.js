@@ -2387,6 +2387,32 @@
     $('#btnExport').addEventListener('click', exportView);
     $('#fcExport').addEventListener('click', exportContracts);
 
+    /* 顶栏「重建底表」：导入只改事实表，看板读的是 dash_po；
+       新机器拉了代码但没带底表时也能在这里一键生成。离线快照里按钮被隐藏。 */
+    function rebuildDash() {
+      var b = $('#btnRebuild');
+      if (!b || b.disabled) return;
+      if (!window.confirm('从事实表重新生成看板底表 dash_po（约 4 秒），只覆盖 dash_* 三张表，'
+          + '不改动任何事实表。重建期间不要导入数据。继续？')) return;
+      var old = b.textContent;
+      b.disabled = true; b.textContent = '重建中…';
+      fetch('/api/dash/rebuild', { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+        .then(function (r) {
+          return r.json().then(function (j) {
+            if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+            return j;
+          });
+        })
+        .then(function (j) {
+          toast('底表已重建：' + (j.rows || 0).toLocaleString() + ' 行');
+          loadOptions();
+          loadAll();
+        })
+        .catch(function (e) { toast('重建失败：' + e.message, 4500); })
+        .then(function () { b.disabled = false; b.textContent = old; });
+    }
+    $('#btnRebuild').addEventListener('click', rebuildDash);
+
     // 抽屉
     var catT = null;
     $('#catQ').addEventListener('input', function (e) {

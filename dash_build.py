@@ -199,17 +199,69 @@ COLS = ["No.", "Date", "Company", "Company_cn", "Company_en", "Region_cn", "Regi
         "Supplier Category", "Category Detail", "PO_flag", "PO Paid"]
 
 
+def resolve_supplier(avlno, raw, vendor, alias, po_sup=None,
+                     vendor_by_key=None, norm_key=None):
+    """PRPO 单行供应商，优先级：
+    1) AVL 编号反查供应商列表（主口径）；
+    2) PRPO 有名称 → 别名归并；
+    3) PRPO 缺名且无 AVL → 用关联 PO 的供应商名经别名反查列表（11-30 用户要求）。
+    """
+    code = avlno.strip() if isinstance(avlno, str) else avlno
+    if code and vendor.get(code):
+        return vendor[code]
+    if raw and alias.get(raw):
+        return alias[raw]
+    if not raw and po_sup and vendor_by_key and norm_key:
+        k = norm_key(po_sup)
+        if k in vendor_by_key:
+            return vendor_by_key[k]
+        canon = alias.get(po_sup)
+        if canon and norm_key(canon) in vendor_by_key:
+            return vendor_by_key[norm_key(canon)]
+    return raw or po_sup
+
+
 def build_po(con):
     # 供应商名称归并：先刷新 dim_supplier_alias（manual 行保留），再按规范名写 Supplier_cn/en
+    group_col = "供应商归集名"
+    norm_key_fn = None
     try:
-        from supplier_dedup import build as _build_alias
+        from supplier_dedup import (build as _build_alias, VENDOR_GROUP_COL,
+                                    norm_key as _norm_key)
         _build_alias(con, apply=True, quiet=True)
+        group_col = VENDOR_GROUP_COL
+        norm_key_fn = _norm_key
     except Exception as e:                       # 归并失败不阻断主构建，回退原文
         print("· 供应商归并跳过：%s" % e)
     alias = {r[0]: r[1] for r in con.execute(
         'SELECT 别名, 规范名 FROM dim_supplier_alias')} if con.execute(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='dim_supplier_alias'"
     ).fetchone()[0] else {}
+
+    # 供应商列表：AVL 编号（Vendor Code）→ 归集名。反查不到时由 resolve_supplier 回退名称归并。
+    vendor = {}
+    if con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='fct_supplier'"
+                   ).fetchone()[0]:
+        cols = {r[1] for r in con.execute('PRAGMA table_info(fct_supplier)')}
+        expr = '"%s"' % group_col if group_col in cols else '"Vendor Name"'
+        vendor = {code: name for code, name in con.execute(
+            'SELECT "Vendor Code", COALESCE(%s,"Vendor Name") FROM fct_supplier' % expr)}
+
+    # PRPO 缺名且无 AVL 时，用关联 PO 的供应商名经别名反查列表。
+    # 指向供应商列表的归集名而非别名表的规范名，保证最终写法仍以列表为准。
+    vendor_by_key = {}
+    if norm_key_fn:
+        for name in vendor.values():
+            if name:
+                vendor_by_key.setdefault(norm_key_fn(name), name)
+    po_sup_by_pr = {}
+    for ref, sup in con.execute(
+            'SELECT TRIM("已批准的采购申请参考"), "供应商名称" FROM fct_po '
+            'WHERE COALESCE("已批准的采购申请参考",\'\')<>\'\' '
+            'AND "供应商名称" IS NOT NULL AND TRIM("供应商名称")<>\'\' '
+            'ORDER BY "提交日期"'):
+        if ref and sup and ref not in po_sup_by_pr:
+            po_sup_by_pr[ref] = sup.strip()
 
     exp = {r[0]: r[1] for r in con.execute('SELECT 原始值,支出类型 FROM dim_agg_支出类型')}
     pm = {r[0]: r[1] for r in con.execute('SELECT 原始值,选择采购方法 FROM dim_agg_选择采购方法')}
@@ -258,8 +310,11 @@ def build_po(con):
          cat_raw, subcat, catdesc, exc, price, appr, sup, avlno, supattr, avldetail) in src:
         d = (sub or "")[:10]
         c = comp.get(comp_raw) or (None,) * 7
-        # 归并口径：完整原文 → 规范名（空格/大小写/标点统一）→ 再拆中英文
-        sup_full = alias.get(sup, sup) if sup else sup
+        # 11-30 新口径：AVL 反查列表 → 名称归并 → PO 名兜底（仅 PRPO 缺名且无 AVL）；
+        # 无论走哪条路，最终写法都取供应商列表的归集名。原文仍留在 Supplier_raw。
+        sup_full = resolve_supplier(avlno, sup, vendor, alias,
+                                    po_sup_by_pr.get((no or "").strip()),
+                                    vendor_by_key, norm_key_fn)
         sup_cn, sup_en = split_supplier(sup_full)
         # 纯英文供应商没有中文名：中文列补成英文名，否则 KPI / TopN / 明细会漏掉它们
         if not sup_cn and sup_en:

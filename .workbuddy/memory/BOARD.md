@@ -450,3 +450,10 @@
 - **真实 bug**：网页导入 `_analyze_rows()` 遇重复主键 `continue` 保留**首行**，与命令行 `apply_import.py`「保留最后一行」相反。若用覆盖模式导入，会把库里正确的正式编号写成 `FormRef-_Draft_*`，打断 PRPO→协议关联（孤儿 7077→8317）。
 - **修复**：`seen_pk` 从 set 改为 `{pk: index}`，重复时 `valid_rows[seen_pk[pkval]] = tuple(row)`（末行覆盖、位置不变、valid 不重复计数），`dup_in_file` 仍计数提示。前端提示文案「仅首条计入」→「以最后一条为准」。单表与批量导入共用该函数，同步修复。
 - **验证**：重新预览真实 28MB 文件，框架协议 63→0、物料清单 46→0 冲突（共消除 109 行假冲突）；`test_import_batch` 25/0（新增 F 段：草稿/正式两行 → valid=1、dup=1、conflict=0、overwrite 不写草稿）；全量看板/管理台回归全绿。
+
+## 70 一键重建底表按钮 + 在线/离线中位天数舍入对齐（11-30）
+- **用户要求**：导入后不手敲命令即可刷新看板底表；另问「另一台电脑拉代码后看板没数据，是不是生成脚本没推送」——脚本（`dash_build.py` 等 12 个 .py）都在 `origin/main`，但 `procurement.db` 与源 Excel 被 `.gitignore` 排除，克隆后**没有数据文件**，需要先拿到 `procurement.db` 再重建底表。
+- **后端**：`POST /api/dash/rebuild`（`app.py`）子进程跑 `dash_build.py`，只覆盖 `dash_*` 三张表，成功清 `board_api._CACHE`；并发用 `_DASH_REBUILD_LOCK` 挡成 409；新机器缺库时返回可读错误。实测 4s / 46,321 行。
+- **两个入口**：管理台顶栏 `#btnRebuildDash`（导出看板左侧）、看板顶栏 `#btnRebuild`（Export View 左侧），都先 confirm「只覆盖 dash_*、不改事实表」，按钮变「重建中…」，成功后 toast 行数；看板端继续 `loadOptions()` + `loadAll()`。离线快照由 `board_export.SNAP_CSS` 的 `#btnRebuild{display:none!important}` 隐藏（file:// 没有后端）。
+- **舍入坑**：`snapshot_check` 一条 KPI 差 0.01（在线 3.17 / 离线 3.18）。根因 `_median_days` 用 Python `round()` 银行家舍入，离线 `snapshot.js` 的 `num()` 用 `Math.round(x*100)/100`。改为 `Decimal(str(v)).quantize(Decimal("0.01"), ROUND_HALF_UP)`，与离线一致。
+- **测试**：新增 `tests/dash_rebuild_ui_check.js` 8/0（两个入口按钮可见/不溢出/重建成功/按钮恢复/无 JS 错）；snapshot 77/0、board 339、page_tabs 28、import_batch_ui 12、test_import_batch 29、test_import_incremental 45 全绿。重导单文件 12.61 MB（隐藏重建按钮）。

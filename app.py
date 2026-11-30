@@ -42,6 +42,7 @@ import db_manager as db
 import transform as tf
 import clean
 import aggmap
+import maint_engine
 
 # 持有服务器对象，供「终止服务」接口调用
 SERVER = None
@@ -52,6 +53,8 @@ KNOWN_TABLES = {t for t, _, _ in db.FILE_MAP.values()}
 KNOWN_TABLES.add("fct_company_location")
 # 供应商名称归并映射（supplier_dedup.py 生成）
 KNOWN_TABLES.add("dim_supplier_alias")
+# 业务分类维度（fc_category_build.py 从 FC占比分析 清洁版重建）
+KNOWN_TABLES.add("dim_fc_category")
 
 # 表名 -> (中文简称, 一句话说明)  —— 供前端展示与检索使用
 TABLE_LABELS = {
@@ -66,6 +69,7 @@ TABLE_LABELS = {
     "dim_exception_reason": ("豁免理由", "单一来源 / 豁免理由字典"),
     "dim_expense_type": ("支出类型", "支出类型（CAPEX / OPEX 等）"),
     "dim_supplier_alias": ("供应商别名", "供应商名称变体 → 规范名（空格/大小写/标点归并）"),
+    "dim_fc_category": ("业务分类(FC)", "PRPO 全量单号 → 按部门/产品类别1/产品类别2（清洁版14378标「原始」+ 供应商/说明推断其余带匹配度%）+ PRPO 部门/说明/供应商/提交日期"),
     # 事实 / 交易表
     "fct_supplier": ("供应商列表", "供应商准入 / 资格提交记录（事实表）"),
     "fct_preapproval": ("集采前置审批", "集采项目前置审批单"),
@@ -736,6 +740,170 @@ def api_board_export_download():
 
 
 # ---------------------------------------------------------------------------
+# 维护中心：规则 + 训练样本 + 自动维护（maint_engine）
+#   自然语言规则由对话端编译为结构化 JSON 后写入；运行时只执行结构，不做语义理解。
+# ---------------------------------------------------------------------------
+@app.route("/api/maint/stats")
+def api_maint_stats():
+    con = maint_engine.con_open()
+    try:
+        st = maint_engine.rule_stats(con)
+        st["samples_total"] = con.execute("SELECT COUNT(*) FROM maint_sample").fetchone()[0]
+        st["rules_total"] = con.execute("SELECT COUNT(*) FROM maint_rule").fetchone()[0]
+        st["boards"] = [{"key": k, "label": maint_engine.BOARD_LABELS[k]}
+                        for k in maint_engine.BOARDS]
+        return jsonify({"ok": True, **st})
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/rules", methods=["POST"])
+def api_maint_rule_save():
+    """新增/修改规则：body={id?,board,name,nl_text,rule(json|str),priority,enabled}"""
+    body = request.get_json(force=True, silent=True) or {}
+    rule = body.get("rule")
+    if isinstance(rule, str):
+        try:
+            rule = json.loads(rule)
+        except Exception:
+            return jsonify({"ok": False, "error": "rule 不是合法 JSON"}), 400
+    ok, err = maint_engine.validate_rule(rule or {})
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    board = (body.get("board") or "category").strip()
+    if board not in maint_engine.BOARDS:
+        return jsonify({"ok": False, "error": "未知板块"}), 400
+    con = maint_engine.con_open()
+    try:
+        now = maint_engine._now()
+        rj = json.dumps(rule, ensure_ascii=False)
+        name = (body.get("name") or rule.get("when", {}).get("value", "规则")).strip()
+        nl = (body.get("nl_text") or "").strip()
+        priority = int(body.get("priority") or 100)
+        enabled = 1 if body.get("enabled", 1) else 0
+        rid = body.get("id")
+        if rid:
+            con.execute(
+                "UPDATE maint_rule SET board=?,name=?,nl_text=?,rule_json=?,priority=?,enabled=?,updated_at=? WHERE id=?",
+                (board, name, nl, rj, priority, enabled, now, rid))
+        else:
+            cur = con.execute(
+                "INSERT INTO maint_rule(board,name,nl_text,rule_json,priority,enabled,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (board, name, nl, rj, priority, enabled, now, now))
+            rid = cur.lastrowid
+        con.commit()
+        return jsonify({"ok": True, "id": rid})
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/rules/<int:rid>", methods=["DELETE"])
+def api_maint_rule_delete(rid):
+    con = maint_engine.con_open()
+    try:
+        con.execute("DELETE FROM maint_rule WHERE id=?", (rid,))
+        con.commit()
+        return jsonify({"ok": True})
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/rules/<int:rid>/toggle", methods=["POST"])
+def api_maint_rule_toggle(rid):
+    con = maint_engine.con_open()
+    try:
+        con.execute("UPDATE maint_rule SET enabled=1-enabled WHERE id=?", (rid,))
+        con.commit()
+        return jsonify({"ok": True})
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/adjust", methods=["POST"])
+def api_maint_adjust():
+    """人工调整单行业务类别：即时生效 + 持久化训练样本。"""
+    body = request.get_json(force=True, silent=True) or {}
+    ref = (body.get("ref_no") or "").strip()
+    c1 = (body.get("cat1") or "").strip()
+    c2 = (body.get("cat2") or "").strip()
+    if not ref or not c1:
+        return jsonify({"ok": False, "error": "单号与产品类别1必填"}), 400
+    con = maint_engine.con_open()
+    try:
+        ok, msg = maint_engine.save_sample(con, ref, c1, c2, source="manual")
+        return jsonify({"ok": ok, "msg": msg})
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/run", methods=["POST"])
+def api_maint_run():
+    """手动触发全量/增量维护。body={trigger,ref_nos?}"""
+    body = request.get_json(force=True, silent=True) or {}
+    refs = body.get("ref_nos") or None
+    con = maint_engine.con_open()
+    try:
+        backup = _db_backup("maint_run")
+        r = maint_engine.auto_maintain_category(
+            con, trigger=(body.get("trigger") or "手动"), ref_nos=refs, backup=backup)
+        return jsonify({"ok": True, **r})
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/seed", methods=["POST"])
+def api_maint_seed():
+    """把清洁版原始行灌入训练样本库（幂等）。"""
+    con = maint_engine.con_open()
+    try:
+        n = maint_engine.seed_samples(con, force=bool(request.args.get("force")))
+        return jsonify({"ok": True, "seeded": n,
+                        "total": con.execute("SELECT COUNT(*) FROM maint_sample").fetchone()[0]})
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------------------
+# 一键重建看板底表：POST /api/dash/rebuild
+#   子进程跑 dash_build.py（只覆盖 dash_* 三张表，不动 fct_*/dim_*），
+#   成功后清掉看板缓存；新机器拉了代码但没带数据库时，会把可读错误返回前端。
+# ---------------------------------------------------------------------------
+_DASH_REBUILD_LOCK = threading.Lock()
+
+
+@app.route("/api/dash/rebuild", methods=["POST"])
+def api_dash_rebuild():
+    if not _DASH_REBUILD_LOCK.acquire(blocking=False):
+        return jsonify({"ok": False, "error": "已有底表重建在进行中，请稍候"}), 409
+    try:
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        proc = subprocess.run(
+            [sys.executable, "dash_build.py"], cwd=_APP_DIR, env=env, timeout=300,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = (proc.stdout or b"").decode("utf-8", "replace")
+        if proc.returncode != 0:
+            return jsonify({"ok": False,
+                            "error": (out.strip().splitlines() or
+                                      ["dash_build.py 退出码 %s" % proc.returncode])[-1]}), 500
+        m = re.search(r"dash_po\s+([\d,]+)\s+行", out)
+        rows = int(m.group(1).replace(",", "")) if m else None
+        try:
+            import board_api
+            board_api._CACHE.clear()   # 库文件 mtime 本来也会让缓存失效，这里再显式清一次
+        except Exception:
+            pass
+        return jsonify({"ok": True, "rows": rows,
+                        "tail": out.strip().splitlines()[-1] if out.strip() else ""})
+    except subprocess.TimeoutExpired:
+        return jsonify({"ok": False, "error": "重建超时（5 分钟），请检查数据库是否被占用"}), 504
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    finally:
+        _DASH_REBUILD_LOCK.release()
+
+
+# ---------------------------------------------------------------------------
 # 表列表
 # ---------------------------------------------------------------------------
 @app.route("/api/tables")
@@ -1342,7 +1510,23 @@ def api_update(table, pk):
     except sqlite3.Error as e:
         con.close()
         return jsonify({"ok": False, "error": str(e)}), 400
+    # 业务分类表手动改类别 → 自动补进训练样本（并标记「人工」），保证数据表页直接编辑也参与训练
+    auto_note = None
+    if table == "dim_fc_category" and ("产品类别1" in keys or "产品类别2" in keys):
+        try:
+            row = con.execute(
+                'SELECT "prpo单号","产品类别1","产品类别2" FROM dim_fc_category WHERE "id"=?',
+                (pk,)).fetchone()
+            if row and row["产品类别1"] and row["产品类别1"].strip():
+                ok, msg = maint_engine.save_sample(
+                    con, row["prpo单号"], row["产品类别1"].strip(),
+                    (row["产品类别2"] or "").strip(), source="manual")
+                auto_note = msg if ok else ("未入训练样本：" + msg)
+        except Exception as e:
+            auto_note = "训练样本写入跳过：" + str(e)
     con.close()
+    if auto_note:
+        return jsonify({"ok": True, "auto_note": auto_note})
     return jsonify({"ok": True})
 
 
@@ -1366,10 +1550,9 @@ def api_delete(table, pk):
 # ---------------------------------------------------------------------------
 # CSV / Excel 导入（追加新数据 / 跳过重复主键，复用 db_manager 逻辑）
 # ---------------------------------------------------------------------------
-def _build_import_report(table, f):
-    """解析上传文件为校验报告：xlsx 落临时文件按工作表读，CSV 按编码探测读。"""
-    data = f.stream.read()
-    if (f.filename or "").lower().endswith((".xlsx", ".xlsm")):
+def _build_import_report_bytes(table, data, filename):
+    """解析文件字节为校验报告：xlsx 落临时文件按工作表读，CSV 按编码探测读。"""
+    if (filename or "").lower().endswith((".xlsx", ".xlsm")):
         import tempfile
         tmp_path = None
         try:
@@ -1389,13 +1572,148 @@ def _build_import_report(table, f):
     return rep
 
 
+def _build_import_report(table, f):
+    """兼容旧调用：从 FileStorage 读字节后交给统一解析器。"""
+    return _build_import_report_bytes(table, f.stream.read(), f.filename)
+
+
+# ---------------------------------------------------------------------------
+# 导入进度：?stream=1 时以 SSE 实时回报阶段；不传时仍按原样返回 JSON（旧调用不受影响）
+# 前端上传阶段用 XHR.upload 的真实字节进度（0~20%），服务端事件从 20% 起。
+# ---------------------------------------------------------------------------
+def _prog(pct, msg):
+    return ("progress", {"pct": int(pct), "msg": msg})
+
+
+def _sse_response(steps):
+    def _gen():
+        for ev, data in steps:
+            yield "event: " + ev + "\n"
+            yield "data: " + json.dumps(data, ensure_ascii=False, default=str) + "\n\n"
+    return Response(stream_with_context(_gen()), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _steps_last(steps):
+    """同步模式：跑完生成器，只取最后的结果/错误事件。"""
+    last = ("error", {"ok": False, "error": "任务没有返回结果"})
+    for ev, data in steps:
+        if ev in ("result", "error"):
+            last = (ev, data)
+    return last
+
+
+def _import_steps(table, data, filename, mode, fields, add_missing):
+    try:
+        yield _prog(20, "读取文件")
+        try:
+            rep = _build_import_report_bytes(table, data, filename)
+        except Exception as e:
+            yield ("error", {"ok": False, "error": str(e)})
+            return
+        if rep["missing_pk_col"]:
+            yield ("error", {"ok": False,
+                             "error": f"上传文件缺少主键列「{rep['pk']}」，无法导入",
+                             "counts": rep["counts"]})
+            return
+        if not rep["counts"]["valid"]:
+            yield ("error", {"ok": False,
+                             "error": "没有可导入的有效数据行（请检查主键与列数）",
+                             "counts": rep["counts"]})
+            return
+
+        yield _prog(42, "比对库中已有单据")
+        con = get_con()
+        added_cols = []
+        try:
+            plan = classify_import(con, table, rep)
+            # 库里没有的列：按用户选择加到事实表，然后重新解析（新列才有值可写）
+            if add_missing and plan["file_cols_not_in_db"]:
+                for c in plan["file_cols_not_in_db"]:
+                    con.execute(f"ALTER TABLE {db.qid(table)} ADD COLUMN {db.qid(c)} TEXT")
+                added_cols.append(c)
+                con.commit()
+                rep = _build_import_report_bytes(table, data, filename)
+                plan = classify_import(con, table, rep)
+
+            yield _prog(62, "写入新行")
+            insert_cols = rep["db_columns"]
+            col_list = ",".join(db.qid(c) for c in insert_cols)
+            ph = ",".join("?" * len(insert_cols))
+            sql = f"INSERT OR IGNORE INTO {db.qid(table)} ({col_list}) VALUES ({ph})"
+            before = con.total_changes
+            con.executemany(sql, rep["valid_rows"])
+            inserted = con.total_changes - before
+
+            updated = 0
+            if added_cols:
+                # 新加到事实表的列对已有行也要有值，否则加列等于白加
+                _backfill_cols(con, table, rep, added_cols)
+            if mode in ("overwrite", "fields") and plan["conflict"]:
+                yield _prog(82, "处理冲突行")
+                updated = _apply_conflicts(con, table, rep, plan, mode, fields)
+            con.commit()
+
+            # 自动维护：新建 PRPO 行按规则+训练样本补业务类别（增量，失败不阻断导入）
+            auto_note = None
+            if table == "fct_prpo":
+                try:
+                    cols = rep["db_columns"]
+                    pk_idx = cols.index(rep["pk"]) if rep["pk"] in cols else None
+                    new_nos = [str(r[pk_idx]) for r in rep["valid_rows"]
+                               if pk_idx is not None and plan["new"]] if pk_idx is not None else []
+                    if new_nos:
+                        mr = maint_engine.auto_maintain_category(
+                            con, trigger="单表导入:%s" % table, ref_nos=new_nos)
+                        auto_note = "自动维护 %d 行，补 %d 行" % (mr.get("scanned", 0), mr.get("applied", 0))
+                except Exception as e:
+                    auto_note = "自动维护跳过：" + str(e)
+
+            yield _prog(92, "检查映射与类型提示")
+            # 导入后提醒：聚合表有哪些取值还没映射；历史类型转换有没有转不出来的行
+            try:
+                pending = aggmap.pending_values(con)
+            except Exception:
+                pending = []
+            risks = type_risks(con, table, rep)
+            avl_codes, avl_rows = pending_avl_totals(con)
+            avl_items = pending_avl(con, 5)
+        finally:
+            con.close()
+
+        c = rep["counts"]
+        payload = {
+            "ok": True, "encoding": rep.get("encoding"), "total": c["total"], "valid": c["valid"],
+            "inserted": inserted, "skipped": c["valid"] - inserted,
+            "skipped_blank_pk": c["blank_pk"], "error_rows": c["col_mismatch"],
+            "amount_warn": c["amount_warn"], "dup_in_file": c["dup_in_file"],
+            # 增量分类与冲突处理结果
+            "new": plan["new"], "same": plan["same"], "conflict": plan["conflict"],
+            "conflict_mode": mode, "updated": updated,
+            "conflict_fields": plan["conflict_fields"],
+            "added_cols": added_cols,
+            "file_cols_not_in_db": plan["file_cols_not_in_db"],
+            "pending_agg": [{"dim_table": x["dim_table"], "name": x["name"],
+                             "source_table": x["source_table"], "source_col": x["source_col"],
+                             "new_count": x["new_count"], "samples": x["samples"]}
+                            for x in pending],
+            "type_risks": risks,
+            "pending_avl_codes": avl_codes, "pending_avl_rows": avl_rows,
+            "pending_avl_samples": avl_items,
+            "auto_maintain": auto_note,
+        }
+        yield ("result", payload)
+    except Exception as e:
+        yield ("error", {"ok": False, "error": str(e)})
+
+
 @app.route("/api/import", methods=["POST"])
 def api_import():
     table = request.form.get("table")
     f = request.files.get("file")
-    mode = (request.form.get("conflict_mode") or "skip").strip().lower()
+    mode = (request.form.get("conflict_mode") or "overwrite").strip().lower()
     if mode not in ("skip", "overwrite", "fields"):
-        mode = "skip"
+        mode = "overwrite"
     fields = [x.strip() for x in (request.form.get("conflict_fields") or "").split(",")
               if x.strip()]
     add_missing = request.form.get("add_missing_cols") == "1"
@@ -1403,80 +1721,32 @@ def api_import():
         return jsonify({"ok": False, "error": "未知目标表"}), 400
     if not f or not f.filename:
         return jsonify({"ok": False, "error": "未收到文件"}), 400
+    steps = _import_steps(table, f.stream.read(), f.filename, mode, fields, add_missing)
+    if request.args.get("stream") == "1":
+        return _sse_response(steps)
+    ev, payload = _steps_last(steps)
+    return jsonify(payload), (400 if ev == "error" else 200)
+
+
+def _import_preview_steps(table, data, filename):
     try:
-        rep = _build_import_report(table, f)
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
-    if rep["missing_pk_col"]:
-        return jsonify({"ok": False,
-                        "error": f"上传文件缺少主键列「{rep['pk']}」，无法导入",
-                        "counts": rep["counts"]}), 400
-    if not rep["counts"]["valid"]:
-        return jsonify({"ok": False,
-                        "error": "没有可导入的有效数据行（请检查主键与列数）",
-                        "counts": rep["counts"]}), 400
-
-    con = get_con()
-    added_cols = []
-    try:
-        plan = classify_import(con, table, rep)
-        # 库里没有的列：按用户选择加到事实表，然后重新解析（新列才有值可写）
-        if add_missing and plan["file_cols_not_in_db"]:
-            for c in plan["file_cols_not_in_db"]:
-                con.execute(f"ALTER TABLE {db.qid(table)} ADD COLUMN {db.qid(c)} TEXT")
-                added_cols.append(c)
-            con.commit()
-            try:
-                f.stream.seek(0)
-            except Exception:
-                pass
-            rep = _build_import_report(table, f)
-            plan = classify_import(con, table, rep)
-
-        insert_cols = rep["db_columns"]
-        col_list = ",".join(db.qid(c) for c in insert_cols)
-        ph = ",".join("?" * len(insert_cols))
-        sql = f"INSERT OR IGNORE INTO {db.qid(table)} ({col_list}) VALUES ({ph})"
-        before = con.total_changes
-        con.executemany(sql, rep["valid_rows"])
-        inserted = con.total_changes - before
-
-        updated = 0
-        if added_cols:
-            # 新加到事实表的列对已有行也要有值，否则加列等于白加
-            _backfill_cols(con, table, rep, added_cols)
-        if mode in ("overwrite", "fields") and plan["conflict"]:
-            updated = _apply_conflicts(con, table, rep, plan, mode, fields)
-        con.commit()
-
-        # 导入后提醒：聚合表有哪些取值还没映射；历史类型转换有没有转不出来的行
+        yield _prog(20, "读取文件")
         try:
-            pending = aggmap.pending_values(con)
-        except Exception:
-            pending = []
-        risks = type_risks(con, table, rep)
-    finally:
-        con.close()
-
-    c = rep["counts"]
-    payload = {
-        "ok": True, "encoding": rep.get("encoding"), "total": c["total"], "valid": c["valid"],
-        "inserted": inserted, "skipped": c["valid"] - inserted,
-        "skipped_blank_pk": c["blank_pk"], "error_rows": c["col_mismatch"],
-        "amount_warn": c["amount_warn"], "dup_in_file": c["dup_in_file"],
-        # 增量分类与冲突处理结果
-        "new": plan["new"], "same": plan["same"], "conflict": plan["conflict"],
-        "conflict_mode": mode, "updated": updated,
-        "conflict_fields": plan["conflict_fields"],
-        "added_cols": added_cols,
-        "file_cols_not_in_db": plan["file_cols_not_in_db"],
-        "pending_agg": [{"dim_table": x["dim_table"], "name": x["name"],
-                         "source_table": x["source_table"], "source_col": x["source_col"],
-                         "new_count": x["new_count"], "samples": x["samples"]}
-                        for x in pending],
-        "type_risks": risks,
-    }
-    return jsonify(payload)
+            rep = _build_import_report_bytes(table, data, filename)
+        except Exception as e:
+            yield ("error", {"ok": False, "error": str(e)})
+            return
+        yield _prog(70, "比对库中已有单据")
+        con = get_con()
+        try:
+            plan = classify_import(con, table, rep)
+        finally:
+            con.close()
+        plan.pop("conflict_keys", None)   # 冲突主键只在执行时用，预览不必回传
+        rep.pop("valid_rows", None)       # 预览不返回大数据
+        yield ("result", {"ok": True, **rep, "plan": plan})
+    except Exception as e:
+        yield ("error", {"ok": False, "error": str(e)})
 
 
 def _backfill_cols(con, table, rep, cols):
@@ -1628,18 +1898,11 @@ def api_import_preview():
         return jsonify({"ok": False, "error": "未知目标表"}), 400
     if not f or not f.filename:
         return jsonify({"ok": False, "error": "未收到文件"}), 400
-    try:
-        rep = _build_import_report(table, f)
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
-    con = get_con()
-    try:
-        plan = classify_import(con, table, rep)
-    finally:
-        con.close()
-    plan.pop("conflict_keys", None)   # 冲突主键只在执行时用，预览不必回传
-    rep.pop("valid_rows", None)       # 预览不返回大数据
-    return jsonify({"ok": True, **rep, "plan": plan})
+    steps = _import_preview_steps(table, f.stream.read(), f.filename)
+    if request.args.get("stream") == "1":
+        return _sse_response(steps)
+    ev, payload = _steps_last(steps)
+    return jsonify(payload), (400 if ev == "error" else 200)
 
 
 # ---------------------------------------------------------------------------
@@ -1654,27 +1917,30 @@ def _save_upload_xlsx(f):
         return tmp.name
 
 
-def _batch_analyze(path, tables=None):
+def _batch_analyze_steps(path, tables=None, pct_from=22, pct_to=62):
     """一次打开工作簿，逐张工作表生成校验报告。
 
     tables=None 表示识别全部（XLSX_SHEET_OF_TABLE 里有的）；否则只解析指定表。
-    返回 {table: report}；报告里带 valid_rows，供写入阶段直接使用。
+    生成器逐张表 yield 进度事件，最后 yield ("data", {table: report})；
+    报告里带 valid_rows，供写入阶段直接使用。
     """
     try:
         import openpyxl  # noqa: F401
     except ImportError:
         raise ValueError("服务端缺少 openpyxl，无法读取 Excel")
     import openpyxl
+    yield _prog(pct_from, "打开 Excel 工作簿")
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     out = {}
     try:
         names = set(wb.sheetnames)
-        for table, sheet in db.XLSX_SHEET_OF_TABLE.items():
-            if tables is not None and table not in tables:
-                continue
-            if sheet not in names:
-                out[table] = {"error": f"工作簿中没有工作表「{sheet}」"}
-                continue
+        targets = [(t, s) for t, s in db.XLSX_SHEET_OF_TABLE.items()
+                   if (tables is None or t in tables) and s in names]
+        total = max(1, len(targets))
+        for i, (table, sheet) in enumerate(targets):
+            label = TABLE_LABELS.get(table, (table, ""))[0]
+            yield _prog(pct_from + (pct_to - pct_from) * i / total,
+                        f"解析工作表「{label}」（{i+1}/{total}）")
             ws = wb[sheet]
             it = ws.iter_rows(values_only=True)
             header = next(it, None)
@@ -1684,9 +1950,12 @@ def _batch_analyze(path, tables=None):
             raw_header = ["" if h is None else str(h).strip() for h in header]
             out[table] = _analyze_rows(table, raw_header, it, None,
                                        kind="xlsx", sheet=sheet)
+        for table, sheet in db.XLSX_SHEET_OF_TABLE.items():
+            if (tables is None or table in tables) and sheet not in names:
+                out[table] = {"error": f"工作簿中没有工作表「{sheet}」"}
     finally:
         wb.close()
-    return out
+    yield ("data", out)
 
 
 def _batch_summary(table, rep, plan):
@@ -1708,27 +1977,34 @@ def _batch_summary(table, rep, plan):
     }
 
 
-@app.route("/api/import-batch-preview", methods=["POST"])
-def api_import_batch_preview():
-    """一次上传整本 Excel，预览全部可识别工作表的导入计划（只读）。"""
-    f = request.files.get("file")
-    if not f or not f.filename:
-        return jsonify({"ok": False, "error": "未收到文件"}), 400
-    if not (f.filename or "").lower().endswith((".xlsx", ".xlsm")):
-        return jsonify({"ok": False, "error": "整本一次导入只支持 Excel（.xlsx / .xlsm）文件"}), 400
-    path = _save_upload_xlsx(f)
+def _batch_preview_steps(path):
+    """整本校验：逐工作表解析 + 逐表比对，全程回报进度。"""
     try:
+        reports = None
         try:
-            reports = _batch_analyze(path)
-        except Exception as e:
-            return jsonify({"ok": False, "error": str(e)}), 400
+            for ev, data in _batch_analyze_steps(path):
+                if ev == "progress":
+                    yield ev, data
+                elif ev == "data":
+                    reports = data
+        finally:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                path = None
+
+        yield _prog(68, "比对库中已有单据")
         con = get_con()
         try:
             items = []
-            for table, rep in reports.items():
+            n = max(1, len(reports))
+            for i, (table, rep) in enumerate(reports.items()):
+                label = TABLE_LABELS.get(table, (table, ""))[0]
+                yield _prog(68 + 25 * i / n, f"比对「{label}」（{i+1}/{n}）")
                 if rep.get("error"):
-                    items.append({"table": table,
-                                  "label": TABLE_LABELS.get(table, (table, ""))[0],
+                    items.append({"table": table, "label": label,
                                   "sheet": rep.get("sheet"), "error": rep["error"],
                                   "can_import": False})
                     continue
@@ -1739,45 +2015,63 @@ def api_import_batch_preview():
         # 按界面熟悉的顺序列出：供应商 → 前置审批 → 框架协议 → 物料 → PRPO → PO
         order = {t: i for i, t in enumerate(db.XLSX_SHEET_OF_TABLE)}
         items.sort(key=lambda x: order.get(x["table"], 99))
-        return jsonify({"ok": True, "sheets": items,
-                        "found": sum(1 for x in items if not x.get("error")),
-                        "total": len(items)})
+        yield ("result", {"ok": True, "sheets": items,
+                          "found": sum(1 for x in items if not x.get("error")),
+                          "total": len(items)})
+    except Exception as e:
+        yield ("error", {"ok": False, "error": str(e)})
     finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
-@app.route("/api/import-batch", methods=["POST"])
-def api_import_batch():
-    """把选中的多张工作表一次写入；每张表独立事务，一张失败不影响其它表。"""
+@app.route("/api/import-batch-preview", methods=["POST"])
+def api_import_batch_preview():
+    """一次上传整本 Excel，预览全部可识别工作表的导入计划（只读）。"""
     f = request.files.get("file")
-    tables = [x.strip() for x in (request.form.get("tables") or "").split(",") if x.strip()]
-    mode = (request.form.get("conflict_mode") or "skip").strip().lower()
-    fields = [x.strip() for x in (request.form.get("conflict_fields") or "").split(",")
-              if x.strip()]
-    unknown = [t for t in tables if t not in db.XLSX_SHEET_OF_TABLE]
     if not f or not f.filename:
         return jsonify({"ok": False, "error": "未收到文件"}), 400
-    if not tables:
-        return jsonify({"ok": False, "error": "没有勾选任何工作表"}), 400
-    if unknown:
-        return jsonify({"ok": False, "error": "不在批量导入范围的表：" + "、".join(unknown)}), 400
-    if mode not in ("skip", "overwrite", "fields"):
-        mode = "skip"
-    path = _save_upload_xlsx(f)
-    backup = None
+    if not (f.filename or "").lower().endswith((".xlsx", ".xlsm")):
+        return jsonify({"ok": False, "error": "整本一次导入只支持 Excel（.xlsx / .xlsm）文件"}), 400
+    steps = _batch_preview_steps(_save_upload_xlsx(f))
+    if request.args.get("stream") == "1":
+        return _sse_response(steps)
+    ev, payload = _steps_last(steps)
+    return jsonify(payload), (400 if ev == "error" else 200)
+
+
+def _batch_import_steps(path, tables, mode, fields):
+    """整本写入：重新解析选中工作表 → 备份 → 逐表写入，全程回报进度。"""
     try:
+        reports = None
         try:
-            reports = _batch_analyze(path, set(tables))
-        except Exception as e:
-            return jsonify({"ok": False, "error": str(e)}), 400
+            for ev, data in _batch_analyze_steps(path, set(tables), 22, 58):
+                if ev == "progress":
+                    yield ev, data
+                elif ev == "data":
+                    reports = data
+        finally:
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                path = None
+
+        yield _prog(60, "备份数据库")
         backup = _db_backup("batch_import")
+        yield _prog(66, "写入数据")
         con = get_con()
         results = []
+        n = max(1, len(tables))
         try:
-            for table in tables:
+            for i, table in enumerate(tables):
+                label = TABLE_LABELS.get(table, (table, ""))[0]
+                yield _prog(66 + 29 * (i + 0.5) / n,
+                            f"写入「{label}」（{i+1}/{n}）")
                 rep = reports.get(table)
                 if not rep or rep.get("error"):
                     results.append({"table": table, "ok": False,
@@ -1804,6 +2098,21 @@ def api_import_batch():
                     if mode in ("overwrite", "fields") and plan["conflict"]:
                         updated = _apply_conflicts(con, table, rep, plan, mode, fields)
                     con.commit()
+                    # 自动维护：PRPO 新行按规则+样本补业务类别（失败不阻断导入）
+                    auto_note = None
+                    if table == "fct_prpo" and plan["new"]:
+                        try:
+                            cols = rep["db_columns"]
+                            pk_idx = cols.index(rep["pk"]) if rep["pk"] in cols else None
+                            new_nos = [str(r[pk_idx]) for r in rep["valid_rows"]
+                                       if pk_idx is not None] if pk_idx is not None else []
+                            if new_nos:
+                                mr = maint_engine.auto_maintain_category(
+                                    con, trigger="批量导入:%s" % table, ref_nos=new_nos)
+                                auto_note = "自动维护 %d 行，补 %d 行" % (
+                                    mr.get("scanned", 0), mr.get("applied", 0))
+                        except Exception as e:
+                            auto_note = "自动维护跳过：" + str(e)
                     c = rep["counts"]
                     results.append({
                         "table": table, "ok": True, "inserted": inserted,
@@ -1811,24 +2120,56 @@ def api_import_batch():
                         "updated": updated, "valid": c["valid"],
                         "blank_pk": c["blank_pk"], "dup_in_file": c["dup_in_file"],
                         "file_cols_not_in_db": plan["file_cols_not_in_db"],
+                        "auto_maintain": auto_note,
                     })
                 except Exception as e:
                     con.rollback()
                     results.append({"table": table, "ok": False, "error": str(e)})
+            avl_codes, avl_rows = pending_avl_totals(con)
+            avl_items = pending_avl(con, 5)
         finally:
             con.close()
-        return jsonify({
+        yield ("result", {
             "ok": True, "results": results, "backup": backup,
             "tables_done": sum(1 for r in results if r.get("ok")),
             "tables_failed": sum(1 for r in results if not r.get("ok")),
             "inserted_total": sum(r.get("inserted", 0) for r in results),
             "updated_total": sum(r.get("updated", 0) for r in results),
+            "pending_avl_codes": avl_codes, "pending_avl_rows": avl_rows,
+            "pending_avl_samples": avl_items,
         })
+    except Exception as e:
+        yield ("error", {"ok": False, "error": str(e)})
     finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+@app.route("/api/import-batch", methods=["POST"])
+def api_import_batch():
+    """把选中的多张工作表一次写入；每张表独立事务，一张失败不影响其它表。"""
+    f = request.files.get("file")
+    tables = [x.strip() for x in (request.form.get("tables") or "").split(",") if x.strip()]
+    mode = (request.form.get("conflict_mode") or "overwrite").strip().lower()
+    fields = [x.strip() for x in (request.form.get("conflict_fields") or "").split(",")
+              if x.strip()]
+    unknown = [t for t in tables if t not in db.XLSX_SHEET_OF_TABLE]
+    if not f or not f.filename:
+        return jsonify({"ok": False, "error": "未收到文件"}), 400
+    if not tables:
+        return jsonify({"ok": False, "error": "没有勾选任何工作表"}), 400
+    if unknown:
+        return jsonify({"ok": False, "error": "不在批量导入范围的表：" + "、".join(unknown)}), 400
+    if mode not in ("skip", "overwrite", "fields"):
+        mode = "overwrite"
+    steps = _batch_import_steps(_save_upload_xlsx(f), tables, mode, fields)
+    if request.args.get("stream") == "1":
+        return _sse_response(steps)
+    ev, payload = _steps_last(steps)
+    return jsonify(payload), (400 if ev == "error" else 200)
 
 
 # ---------------------------------------------------------------------------
@@ -3495,6 +3836,41 @@ def api_agg_task_extras(tid):
     return jsonify({"ok": True, "message": msg, "result": res})
 
 
+def pending_avl(con, limit=30):
+    """PRPO 里出现但供应商列表没有的 AVL 编号（导入新数据后提醒补列表）。"""
+    try:
+        rows = con.execute('''
+            SELECT p."供应商 AVL 编号" avl, COUNT(*) n,
+                   GROUP_CONCAT(DISTINCT p."供应商名称") names
+            FROM fct_prpo p
+            LEFT JOIN fct_supplier s ON s."Vendor Code"=p."供应商 AVL 编号"
+            WHERE p."供应商 AVL 编号" IS NOT NULL AND TRIM(p."供应商 AVL 编号")<>''
+              AND s."Vendor Code" IS NULL
+            GROUP BY 1 ORDER BY 2 DESC LIMIT ?
+        ''', (limit,)).fetchall()
+    except sqlite3.Error:
+        return []
+    out = []
+    for r in rows:
+        out.append({"avl": r["avl"], "rows": r["n"],
+                    "samples": [x for x in (r["names"] or "").split(",") if x][:3]})
+    return out
+
+
+def pending_avl_totals(con):
+    try:
+        row = con.execute('''
+            SELECT COUNT(DISTINCT p."供应商 AVL 编号"), COUNT(*)
+            FROM fct_prpo p
+            LEFT JOIN fct_supplier s ON s."Vendor Code"=p."供应商 AVL 编号"
+            WHERE p."供应商 AVL 编号" IS NOT NULL AND TRIM(p."供应商 AVL 编号")<>''
+              AND s."Vendor Code" IS NULL
+        ''').fetchone()
+        return (row[0] or 0, row[1] or 0)
+    except sqlite3.Error:
+        return (0, 0)
+
+
 @app.route("/api/agg/pending")
 def api_agg_pending():
     """已建聚合表里，源表新出现但还没映射的取值（新数据导入后提醒补映射）。"""
@@ -3503,8 +3879,11 @@ def api_agg_pending():
         items = aggmap.pending_values(con)
         for it in items:
             it["source_label"] = table_label(it["source_table"])
+        avl_codes, avl_rows = pending_avl_totals(con)
         return jsonify({"ok": True, "items": items,
-                        "total_new": sum(i["new_count"] for i in items)})
+                        "total_new": sum(i["new_count"] for i in items),
+                        "avl_items": pending_avl(con),
+                        "avl_codes": avl_codes, "avl_rows": avl_rows})
     finally:
         con.close()
 

@@ -47,6 +47,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       <button data-cur="RM">RM</button>
       <button data-cur="RMB" class="on">RMB</button>
     </div>
+    <button class="btn ghost sm" id="btnRebuild" title="Rebuild dashboard tables from fact tables (after import or first run on a new machine)">重建底表</button>
     <button class="btn" id="btnExport" title="Export purchase requisition detail for the current fiscal year and filters">Export View</button>
   </div>
 </header>

@@ -181,10 +181,58 @@
   .topnav{display:flex;align-items:center;gap:2px;background:var(--topnav-bg);border:1px solid var(--border);
     border-radius:var(--r-sm);padding:3px;margin-left:10px;}
   .navtab{padding:5px 13px;border-radius:5px;font-size:12.5px;color:var(--text-2);cursor:pointer;
-    white-space:nowrap;transition:background .15s,color .15s,box-shadow .15s;user-select:none;font-weight:500;}
+    white-space:nowrap;transition:background .15s,color .15s,box-shadow .15s;user-select:none;font-weight:500;
+    position:relative;}
   .navtab:hover{color:var(--text);background:rgba(255,255,255,.8);}
   .navtab.active{background:var(--surface);color:var(--brand-d);font-weight:600;
     box-shadow:0 1px 2px rgba(23,32,45,.10),0 0 0 1px var(--border);}
+  /* 导入增量后：聚合映射有新增取值未映射的提示点 */
+  .navtab .agg-dot{display:none;position:absolute;top:3px;right:4px;width:6px;height:6px;
+    border-radius:50%;background:var(--danger);box-shadow:0 0 0 2px var(--topnav-bg);}
+  .navtab.has-pending .agg-dot{display:block;}
+  /* 维护中心 */
+  .mt-page{padding:18px 22px;max-width:1180px;}
+  .mt-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;}
+  .mt-title{font-size:19px;font-weight:700;color:var(--text);}
+  .mt-sub{font-size:12px;color:var(--muted);margin-top:4px;}
+  .mt-actions{display:flex;gap:8px;flex-shrink:0;}
+  .mt-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px;}
+  .mt-tab{padding:8px 16px;font-size:12.5px;color:var(--text-2);cursor:pointer;border-bottom:2px solid transparent;}
+  .mt-tab.active{color:var(--brand-d);font-weight:600;border-bottom-color:var(--brand);}
+  .mt-tip{font-size:12px;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);
+    border-radius:6px;padding:9px 12px;margin-bottom:12px;line-height:1.6;}
+  .mt-bar{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap;}
+  .mt-count{font-size:11.5px;color:var(--muted);}
+  .mt-table{width:100%;border-collapse:collapse;font-size:12px;}
+  .mt-table th{text-align:left;padding:8px 10px;background:var(--surface-2);color:var(--text-2);
+    font-weight:600;border-bottom:1px solid var(--border);}
+  .mt-table td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;}
+  .mt-table tr:hover td{background:var(--surface-2);}
+  .mt-table a{color:var(--brand-d);cursor:pointer;}
+  .mt-nl{max-width:420px;color:var(--text-2);}
+  .mt-on{color:var(--ok);} .mt-off{color:var(--muted);}
+  .mt-empty{padding:36px;text-align:center;color:var(--muted);font-size:13px;}
+  .mt-cards{display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;}
+  .mt-card{min-width:140px;background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;padding:12px 16px;}
+  .mt-card-n{font-size:20px;font-weight:700;color:var(--brand-d);}
+  .mt-card-l{font-size:11px;color:var(--muted);margin-top:3px;}
+  .mt-input,.mt-textarea{background:var(--surface);border:1px solid var(--border);border-radius:5px;
+    padding:6px 9px;font-size:12px;color:var(--text);font-family:inherit;}
+  .mt-input{min-width:150px;}
+  .mt-textarea{width:100%;min-height:88px;font-family:var(--mono);line-height:1.5;resize:vertical;}
+  .mt-modal{position:fixed;inset:0;background:rgba(10,18,28,.45);z-index:9000;
+    display:flex;align-items:center;justify-content:center;}
+  .mt-modal-c{width:620px;max-width:94vw;background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;box-shadow:0 18px 50px rgba(0,0,0,.24);overflow:hidden;}
+  .mt-modal-h{padding:13px 18px;border-bottom:1px solid var(--border);font-size:14px;font-weight:600;
+    display:flex;justify-content:space-between;align-items:center;}
+  .mt-modal-h a{color:var(--muted);font-size:20px;cursor:pointer;text-decoration:none;}
+  .mt-modal-b{padding:16px 18px;display:flex;flex-direction:column;gap:7px;}
+  .mt-modal-b label{font-size:11.5px;color:var(--text-2);margin-top:5px;}
+  .mt-modal-f{padding:11px 18px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;}
+  .mt-err{font-size:11.5px;color:var(--danger);min-height:14px;}
+  [data-theme="dark"] .mt-tip{background:rgba(255,255,255,.04);}
   .dbchip{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--text-2);
     background:var(--surface-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;
     white-space:nowrap;font-family:var(--mono);letter-spacing:-.1px;}
@@ -434,8 +482,18 @@
   .modal h3 .x:hover{background:var(--surface-2);color:var(--text);}
   .modal .body{padding:16px 18px;overflow:auto;flex:1 1 auto;}
   .modal .foot{padding:11px 18px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;
-    gap:8px;align-items:center;flex:0 0 auto;background:var(--panel-2);border-radius:0 0 var(--r) var(--r);}
+    gap:8px;align-items:center;flex:0 0 auto;background:var(--panel-2);border-radius:0 0 var(--r) var(--r);
+    flex-wrap:wrap;}
   .modal .foot .sp{margin-right:auto;font-size:11.5px;color:var(--muted);}
+  /* 导入校验/写入进度：上传用真实字节进度，服务端阶段用 SSE 事件推进 */
+  .ip-wrap{flex:0 0 100%;order:-1;margin-bottom:9px;}
+  .ip-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+    font-size:11.5px;color:var(--text-2);margin-bottom:5px;}
+  .ip-top b{font-variant-numeric:tabular-nums;color:var(--primary);font-size:12px;}
+  .ip-track{height:6px;border-radius:6px;background:var(--border);overflow:hidden;}
+  .ip-bar{display:block;height:100%;width:0;border-radius:6px;background:var(--primary);
+    transition:width .18s linear;}
+  .ip-wrap.done .ip-bar{background:var(--ok);}
 
   /* ---------------- 导出离线看板（单文件快照） ---------------- */
   .bem-row{display:flex;gap:10px;align-items:baseline;font-size:12.5px;margin-bottom:6px;}
@@ -1179,10 +1237,18 @@
     <nav class="topnav" id="topNav">
       <div class="navtab" id="navTable" onclick="showView('table')">数据表</div>
       <div class="navtab" id="navModel" onclick="showView('model')">模型视图</div>
-      <div class="navtab" id="navAgg" onclick="showView('agg')">映射聚合</div>
+      <div class="navtab" id="navAgg" onclick="showView('agg')">映射聚合<span class="agg-dot" id="aggDot" title="有新增取值未映射"></span></div>
       <div class="navtab" id="navTransform" onclick="showView('transform')">数据转换</div>
+      <div class="navtab" id="navMaint" onclick="showView('maint')">维护中心</div>
     </nav>
     <span class="spacer"></span>
+    <button class="btn ghost" id="btnRebuildDash" onclick="rebuildDash()"
+            title="从事实表重新生成看板底表 dash_po（导入新数据后，或新电脑首次拉起项目后使用）">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>
+      </svg>重建底表
+    </button>
     <button class="btn ghost" onclick="openBoardExport()"
             title="把看板连同库里的数据打包成一个可离线分享的 HTML 文件（只读，不改库）">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1405,12 +1471,12 @@
           <div id="planConflictBox" class="planbox warn" style="display:none;">
             <div class="pb-t">这批数据里有单据和库里不一致，你想怎么处理？</div>
             <label class="pb-opt">
-              <input type="radio" name="conflictMode" value="skip" checked onchange="onConflictMode()">
-              <span>只加新行，冲突保持库中原值 <span class="hint" style="display:inline;">（默认，事实表不改）</span></span>
+              <input type="radio" name="conflictMode" value="skip" onchange="onConflictMode()">
+              <span>只加新行，冲突保持库中原值 <span class="hint" style="display:inline;">（事实表不改）</span></span>
             </label>
             <label class="pb-opt">
-              <input type="radio" name="conflictMode" value="overwrite" onchange="onConflictMode()">
-              <span>用新数据整行覆盖冲突行</span>
+              <input type="radio" name="conflictMode" value="overwrite" checked onchange="onConflictMode()">
+              <span>用新数据整行覆盖冲突行 <span class="hint" style="display:inline;">（默认）</span></span>
             </label>
             <label class="pb-opt">
               <input type="radio" name="conflictMode" value="fields" onchange="onConflictMode()">
@@ -1435,6 +1501,10 @@
       <div id="importFollowup" style="display:none;margin-top:10px;"></div>
     </div>
     <div class="foot">
+      <div class="ip-wrap" id="importProgress" style="display:none;">
+        <div class="ip-top"><span id="ipPhase">准备中…</span><b id="ipPct">0%</b></div>
+        <div class="ip-track"><i class="ip-bar" id="ipBar"></i></div>
+      </div>
       <span class="sp" id="importFootHint"></span>
       <button class="btn ghost" onclick="closeMask('importMask')">关闭</button>
       <button class="btn" id="confirmImportBtn" onclick="confirmImport()" disabled>② 确认导入</button>
@@ -1586,6 +1656,73 @@ async function api(path, opts){
   if(!r.ok) throw new Error(j.error || j.message || ("HTTP "+r.status));
   return j;
 }
+
+/* ---------- 导入进度条：XHR 上传字节进度 + 服务端 SSE 阶段事件 ---------- */
+let ipHideTimer = null;
+function ipShow(phase, pct, done){
+  const w = document.getElementById("importProgress");
+  if(!w) return;
+  if(ipHideTimer){ clearTimeout(ipHideTimer); ipHideTimer = null; }
+  w.style.display = "block";
+  w.classList.toggle("done", !!done);
+  document.getElementById("ipPhase").textContent = phase || "处理中…";
+  const n = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  document.getElementById("ipPct").textContent = n + "%";
+  document.getElementById("ipBar").style.width = n + "%";
+}
+function ipFinish(msg){
+  ipShow(msg || "完成", 100, true);
+  ipHideTimer = setTimeout(ipHide, 1600);
+}
+function ipHide(){
+  if(ipHideTimer){ clearTimeout(ipHideTimer); ipHideTimer = null; }
+  const w = document.getElementById("importProgress");
+  if(w) w.style.display = "none";
+}
+function apiStream(path, fd, onProgress){
+  onProgress = onProgress || function(){};
+  return new Promise((resolve, reject)=>{
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path + (path.indexOf("?") >= 0 ? "&" : "?") + "stream=1");
+    if(xhr.upload) xhr.upload.onprogress = function(e){
+      if(e.lengthComputable) onProgress({phase:"上传文件", pct: Math.round(20 * e.loaded / e.total)});
+    };
+    let pos = 0, buf = "", settled = false;
+    const parse = function(){
+      const text = xhr.responseText || "";
+      if(text.length > pos){ buf += text.slice(pos); pos = text.length; }
+      let i;
+      while((i = buf.indexOf("\n\n")) >= 0){
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        let ev = "message", raw = "";
+        block.split("\n").forEach(function(line){
+          if(line.indexOf("event:") === 0) ev = line.slice(6).trim();
+          else if(line.indexOf("data:") === 0) raw += line.slice(5).trim();
+        });
+        if(!raw) continue;
+        let data;
+        try{ data = JSON.parse(raw); }catch(e){ continue; }
+        if(ev === "progress") onProgress(data);
+        else if(ev === "result"){ settled = true; resolve(data); }
+        else if(ev === "error"){ settled = true; reject(new Error(data.error || "处理失败")); }
+      }
+    };
+    xhr.onprogress = parse;
+    xhr.onreadystatechange = function(){ if(xhr.readyState === 3) parse(); };
+    xhr.onload = function(){
+      parse();
+      if(settled) return;
+      // 服务端未启用流时退化为普通 JSON，老接口照样可用
+      try{
+        const j = JSON.parse(xhr.responseText);
+        if(xhr.status >= 200 && xhr.status < 300) resolve(j);
+        else reject(new Error(j.error || j.message || ("HTTP " + xhr.status)));
+      }catch(e){ reject(new Error("HTTP " + xhr.status)); }
+    };
+    xhr.onerror = function(){ reject(new Error("网络错误，未收到服务器响应")); };
+    xhr.send(fd);
+  });
+}
 function esc(s){
   return String(s==null?"":s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
@@ -1616,6 +1753,25 @@ document.querySelectorAll(".mask").forEach(m=>m.addEventListener("click",e=>{
   if(gSuppressMaskClose) return;
   if(e.target===m) m.classList.remove("show");
 }));
+
+/* ============ 一键重建看板底表 ============
+   导入只改 fct_*，看板读的是 dash_po；这里跑 dash_build.py 重建底表。 */
+async function rebuildDash(){
+  const btn = document.getElementById("btnRebuildDash");
+  if(!btn || btn.disabled) return;
+  if(!confirm("将从事实表重新生成看板底表 dash_po（约 4 秒），只覆盖 dash_* 三张表，"
+    + "不改动任何事实表。\n重建期间不要导入数据。继续？")) return;
+  const old = btn.innerHTML;
+  btn.disabled = true; btn.textContent = "重建中…";
+  try{
+    const r = await api("/api/dash/rebuild", {method:"POST"});
+    toast(`底表已重建：${(r.rows||0).toLocaleString()} 行`);
+  }catch(e){
+    toast("重建失败：" + e.message, 4500);
+  }finally{
+    btn.disabled = false; btn.innerHTML = old;
+  }
+}
 
 /* ============ 导出离线看板（单文件快照） ============
    POST /api/board/export 起后台任务 → 每 0.7s 轮询状态 → 完成后可下载。
@@ -2607,6 +2763,7 @@ async function doDropTable(){
 
 /* ============ 导入向导 ============ */
 async function openImport(){
+  ipHide();
   const tables = await api("/api/tables");
   const sel = document.getElementById("importTable");
   sel.innerHTML = tables.map(t=>
@@ -2651,7 +2808,8 @@ function onImportMode(){
   btn.disabled = true;
   btn.textContent = m==="newdim" ? "② 确认建表"
     : m==="batch" ? "② 确认批量导入" : "② 确认导入";
-  document.getElementById("importFootHint").textContent = "";
+  if(m === "newdim") document.getElementById("importFootHint").textContent = "";
+  else onConflictMode();   // 打开弹窗即说明默认冲突处理方式（整行覆盖），不等到校验后
 }
 function renderNewPreview(rep){
   const box = document.getElementById("newPreviewBox");
@@ -2703,8 +2861,11 @@ async function confirmNewTable(){
   fd.append("backup", document.getElementById("newTableBackup").checked ? "1":"0");
   const btn = document.getElementById("confirmImportBtn");
   btn.disabled = true;
+  ipShow("上传文件", 2);
+  ipShow("写入新表", 65);
   try{
     const r = await api("/api/import/new-table", {method:"POST", body:fd});
+    ipFinish("建表完成");
     let msg = `已新建独立维度表 ${r.table}（${r.label}）：${r.rows} 行 × ${r.cols} 列，主键 ${r.pk}。`;
     if(r.backup) msg += `\n建表前已备份：${r.backup}`;
     msg += `\n事实表与其它数据未做任何改动；关联关系可在「模型视图」手动建立。`;
@@ -2716,6 +2877,7 @@ async function confirmNewTable(){
     document.getElementById("importFootHint").textContent = "建表完成：数据网格已切到新表，可关闭本窗口。";
     btn.textContent = "✓ 已建表";
   }catch(e){
+    ipHide();
     showResult("importResult", false, "建表失败: "+e.message);
     document.getElementById("importResult").scrollIntoView({block:"nearest",behavior:"smooth"});
     toast("建表失败：" + e.message);
@@ -2725,10 +2887,14 @@ async function confirmNewTable(){
 /* ---- 整本 Excel 一次导入：一次校验全部工作表，勾选后一次写入 ---- */
 async function startBatchPreview(fd){
   try{
-    const rep = await api("/api/import-batch-preview", {method:"POST", body:fd});
+    ipShow("上传文件", 2);
+    const rep = await apiStream("/api/import-batch-preview", fd,
+      p=>ipShow(p.msg, p.pct));
     imp.batch = rep;
     renderBatchPreview(rep);
+    ipFinish("校验完成");
   }catch(e){
+    ipHide();
     document.getElementById("previewHint").textContent = "";
     showResult("importWarn", false, "校验失败: "+e.message);
   }
@@ -2762,7 +2928,7 @@ function renderBatchPreview(rep){
   document.getElementById("batchAll").checked = any;
   document.getElementById("confirmImportBtn").disabled = !any;
   document.getElementById("importFootHint").textContent = any
-    ? "已勾选可导入的工作表；默认只加新行、不改已有行。"
+    ? "已勾选可导入的工作表；默认整行覆盖冲突行，可在下方切换处理方式。"
     : "没有识别到可导入的工作表，请确认上传的是 KUBE 采购数据导出 Excel。";
 }
 function onBatchAll(){
@@ -2776,7 +2942,7 @@ async function confirmBatchImport(){
   if(!file){ toast("请先选择文件"); return; }
   const tables = [...document.querySelectorAll(".batch-cb:checked")].map(x=>x.dataset.table);
   if(!tables.length){ toast("请至少勾选一张工作表"); return; }
-  const mode = (document.querySelector('input[name=conflictMode]:checked')||{}).value || "skip";
+  const mode = (document.querySelector('input[name=conflictMode]:checked')||{}).value || "overwrite";
   if(mode !== "skip" && !confirm(`将用新数据覆盖勾选表中 ${tables.length} 张表的冲突行，`
     + `这会改动事实表且不可撤销，继续？`)) return;
   const fd = new FormData();
@@ -2785,24 +2951,30 @@ async function confirmBatchImport(){
   fd.append("conflict_mode", mode);
   const btn = document.getElementById("confirmImportBtn");
   btn.disabled = true; btn.textContent = "导入中…";
+  ipShow("上传文件", 2);
   try{
-    const r = await api("/api/import-batch", {method:"POST", body:fd});
+    const r = await apiStream("/api/import-batch", fd, p=>ipShow(p.msg, p.pct));
     const lines = r.results.map(x=> x.ok
       ? `✓ ${esc(x.table)}：新增 ${x.inserted}，与库一致 ${x.same}`
         + (x.updated?`，覆盖 ${x.updated}`:"")
-        + (x.conflict?`，冲突 ${x.conflict} 行（未改）`:"")
+        + (x.conflict?`，冲突 ${x.conflict} 行${mode==="skip"?"（未改）":""}`:"")
       : `✗ ${esc(x.table)}：${esc(x.error)}`);
     let msg = `完成 ${r.tables_done} 张表，失败 ${r.tables_failed} 张；`
       + `合计新增 ${r.inserted_total} 行，覆盖 ${r.updated_total} 行。\n`
       + lines.join("\n");
     if(r.backup) msg += `\n\n写入前已备份：${esc(r.backup)}`;
-    msg += `\n\n提醒：事实表新增行后，需重跑 python dash_build.py 刷新看板底表。`;
+    if(r.pending_avl_codes) msg += `\n\n供应商提醒：${r.pending_avl_codes} 个 AVL 编号（${(r.pending_avl_rows||0).toLocaleString()} 行）`
+      + `未在供应商列表登记，这批单据会回退名称归并；要按列表写法统一，请先补进供应商列表。`;
+    msg += `\n\n看板提醒：看板读的是单独生成的底表（dash_po），不是直接读事实表；`
+      + `刷新页面看不到这批新数据，需在命令行重跑 python dash_build.py 后再刷新。`;
     showResult("importResult", true, msg);
     document.getElementById("importResult").scrollIntoView({block:"nearest",behavior:"smooth"});
     toast(`批量导入完成：${r.tables_done} 张表，新增 ${r.inserted_total} 行`);
-    await Promise.all([loadTables(), loadQualitySilent()]);
+    ipFinish("导入完成");
+    await Promise.all([loadTables(), loadQualitySilent(), refreshAggPending()]);
     document.getElementById("importFootHint").textContent = "批量导入完成，可关闭本窗口。";
   }catch(e){
+    ipHide();
     showResult("importResult", false, "批量导入失败: "+e.message);
     toast("批量导入失败：" + e.message);
   }finally{
@@ -2824,8 +2996,11 @@ async function startPreview(){
     fd.append("label", document.getElementById("newTableLabel").value.trim());
     fd.append("pk", document.getElementById("newTablePk").value || "");
     try{
+      ipShow("上传文件", 2);
+      ipShow("校验主键与列", 60);
       const rep = await api("/api/import/new-table-preview", {method:"POST", body:fd});
       imp.preview = rep; renderNewPreview(rep);
+      ipFinish("校验完成");
       document.getElementById("previewHint").textContent = "";
       document.getElementById("confirmImportBtn").disabled = !rep.can_import;
       document.getElementById("importFootHint").textContent = rep.can_import
@@ -2834,6 +3009,7 @@ async function startPreview(){
       if(!rep.can_import)
         showResult("importWarn", false, "主键列有空值或重复，无法建表；请在上面换一列主键，或修正文件后重新校验。");
     }catch(e){
+      ipHide();
       document.getElementById("previewHint").textContent = "";
       showResult("importWarn", false, "校验失败: "+e.message);
     }
@@ -2843,9 +3019,12 @@ async function startPreview(){
   imp.table = table;
   fd.append("table", table);
   try{
-    const rep = await api("/api/import-preview", {method:"POST", body:fd});
+    ipShow("上传文件", 2);
+    const rep = await apiStream("/api/import-preview", fd, p=>ipShow(p.msg, p.pct));
     imp.preview = rep; renderPreview(rep);
+    ipFinish("校验完成");
   }catch(e){
+    ipHide();
     document.getElementById("previewHint").textContent = "";
     showResult("importWarn", false, "校验失败: "+e.message);
   }
@@ -2962,7 +3141,7 @@ function renderPlan(plan){
 }
 
 function onConflictMode(){
-  const m = (document.querySelector('input[name=conflictMode]:checked')||{}).value || "skip";
+  const m = (document.querySelector('input[name=conflictMode]:checked')||{}).value || "overwrite";
   const pick = document.getElementById("conflictFieldPick");
   if(pick) pick.style.display = (m === "fields") ? "block" : "none";
   const cf = document.getElementById("importFootHint");
@@ -3041,7 +3220,7 @@ async function confirmImport(){
   if(!imp.table) return;
   const file = document.getElementById("importFile").files[0];
   if(!file){ toast("请先选择文件"); return; }
-  const mode = (document.querySelector('input[name=conflictMode]:checked')||{}).value || "skip";
+  const mode = (document.querySelector('input[name=conflictMode]:checked')||{}).value || "overwrite";
   let fields = "";
   if(mode === "fields"){
     fields = [...document.querySelectorAll(".cfpick:checked")].map(x=>x.value).join(",");
@@ -3059,8 +3238,9 @@ async function confirmImport(){
   if(fields) fd.append("conflict_fields", fields);
   fd.append("add_missing_cols", (addMissing && addMissing.checked) ? "1" : "0");
   document.getElementById("confirmImportBtn").disabled = true;
+  ipShow("上传文件", 2);
   try{
-    const r = await api("/api/import", {method:"POST", body:fd});
+    const r = await apiStream("/api/import", fd, p=>ipShow(p.msg, p.pct));
     let msg = `共处理 ${r.total} 行：新增 ${r.inserted} 行，与库一致 ${r.same} 行`;
     if(r.conflict) msg += `，冲突 ${r.conflict} 行`;
     if(r.updated) msg += `（已按新数据覆盖 ${r.updated} 行）`;
@@ -3075,18 +3255,24 @@ async function confirmImport(){
     if(_ignored.length && _added.length < _ignored.length)
       msg += `\n⚠ 文件里 ${_ignored.length - _added.length} 列在库里不存在，其值已忽略；`
            + `如需入库请勾选「把这些列加到事实表」后重新导入。`;
+    if(r.pending_avl_codes) msg += `\n\n供应商提醒：${r.pending_avl_codes} 个 AVL 编号（${(r.pending_avl_rows||0).toLocaleString()} 行）`
+      + `未在供应商列表登记，这批单据会回退名称归并；要按列表写法统一，请先补进供应商列表。`;
+    msg += `\n\n看板提醒：看板读的是底表 dash_po，不直接读事实表；刷新页面看不到这批新数据，`
+      + `需重跑 python dash_build.py 后再刷新。`;
     document.getElementById("importWarn").style.display = "none";  // 校验警告已完成使命，别和成功结果叠在一起
     showResult("importResult", true, msg);
     const _res = document.getElementById("importResult");
     if(_res.scrollIntoView) _res.scrollIntoView({block:"nearest", behavior:"smooth"});
     toast(`导入完成：新增 ${r.inserted} 行，与库一致 ${r.same} 行`);
+    ipFinish("导入完成");
     r.table = imp.table;   // 供 importFollowup 查该表的待补映射值
     renderFollowup(r);
-    await Promise.all([loadTables(), loadQualitySilent()]);
+    await Promise.all([loadTables(), loadQualitySilent(), refreshAggPending()]);
     // 让页面确实「变」：切到本次导入的表并刷新网格/侧栏行数，用户关掉弹窗即可看到新数据
     try{ await selectTable(imp.table); }catch(e){ loadRows(); }
     document.getElementById("importFootHint").textContent = "导入完成：数据网格已切到刚导入的表，可关闭本窗口。";
   }catch(e){
+    ipHide();
     showResult("importResult", false, "导入失败: "+e.message);
     const _er = document.getElementById("importResult");
     if(_er.scrollIntoView) _er.scrollIntoView({block:"nearest", behavior:"smooth"});
@@ -3261,6 +3447,7 @@ async function restoreViewFromHash(){
   if(raw === "agg"){ showView("agg"); return; }
   if(raw === "quality"){ showView("agg"); return; }   // 旧链接：质量检查已下线
   if(raw === "transform"){ showView("transform"); return; }
+  if(raw === "maint"){ showView("maint"); return; }
 }
 
 /* ============ 视图切换：表浏览 / 模型视图 / 映射聚合 / 数据转换 ============ */
@@ -3282,6 +3469,7 @@ function showView(v){
   document.getElementById("navModel").classList.toggle("active", v === "model");
   document.getElementById("navAgg").classList.toggle("active", v === "agg");
   document.getElementById("navTransform").classList.toggle("active", v === "transform");
+  document.getElementById("navMaint").classList.toggle("active", v === "maint");
   document.querySelectorAll("#tableList .titem").forEach(el => el.classList.remove("active"));
   // 模型视图要占满可用高度（画布自身滚动），其余视图沿用外层滚动
   const isModel = (v === "model");
@@ -3301,6 +3489,7 @@ function showView(v){
   if(v === "model"){ renderModelPage(); }
   else if(v === "agg"){ renderAggPage(); }
   else if(v === "transform"){ renderTransformPage(); }
+  else if(v === "maint"){ renderMaintPage(); }
   else {
     if(state.table){ loadRows(); }
     else { grid.innerHTML = welcomeHTML(); }
@@ -4163,6 +4352,42 @@ const agg = {
 };
 window.agg = agg;
 
+/* 导入增量后检查聚合映射：/api/agg/pending 的差集结果驱动顶栏红点 + 页面横幅 */
+async function refreshAggPending(){
+  let d = {ok:false, total_new:0, items:[]};
+  try{ d = await api("/api/agg/pending"); }catch(e){}
+  const nav = document.getElementById("navAgg");
+  const pending = (d.total_new||0) + (d.avl_codes||0);
+  if(nav) nav.classList.toggle("has-pending", pending > 0);
+  const bar = document.getElementById("agPendingBar");
+  if(bar) renderAggPendingBar(d);
+  return d;
+}
+function renderAggPendingBar(d){
+  const bar = document.getElementById("agPendingBar");
+  if(!bar) return;
+  if(!d || (!(d.total_new||0) && !(d.avl_codes||0))){
+    bar.style.display = "none"; bar.innerHTML = ""; return;
+  }
+  bar.style.display = "block";
+  let html = "";
+  if(d.total_new){
+    html += `<div class="dp-hd"><span class="dp-ic">●</span>`
+      + `发现 ${d.total_new} 个新增取值尚未映射（${(d.items||[]).length} 个映射任务）</div>`
+      + (d.items||[]).map(x=>`<div class="dp-row">`
+        + `<span class="dp-lbl"><b>${esc(x.name||x.dim_table)}</b> · ${esc(tlabel(x.source_table))}.${esc(x.source_col)}</span>`
+        + `<span class="dp-cnt">${x.new_count} 个取值 / ${(x.new_rows||0).toLocaleString()} 行</span>`
+        + `<span class="dp-samples">${esc((x.samples||[]).slice(0,5).join("、"))}</span></div>`).join("");
+  }
+  if(d.avl_codes){
+    html += `<div class="dp-hd" style="margin-top:7px;"><span class="dp-ic">●</span>`
+      + `${d.avl_codes} 个供应商 AVL 编号未在供应商列表登记（${(d.avl_rows||0).toLocaleString()} 行 PRPO）</div>`
+      + `<div class="dp-row"><span class="dp-lbl">补进 <b>供应商列表</b> 后重建底表，才能按列表写法统一显示。</span>`
+      + `<span class="dp-samples">${esc((d.avl_items||[]).slice(0,5).map(x=>x.avl+" "+(x.samples||[])[0]).join("；"))}</span></div>`;
+  }
+  bar.innerHTML = html;
+}
+
 async function renderAggPage(){
   const grid = document.getElementById("grid");
   if(!grid) return;
@@ -4175,9 +4400,11 @@ async function renderAggPage(){
          <span class="spacer"></span>
          <button class="btn ghost sm" onclick="renderAggPage()">刷新</button>
        </div>
+       <div id="agPendingBar" class="dim-pending-bar" style="display:none;"></div>
        <div id="agBody"></div>
      </div>`;
   await renderAggTab();
+  await refreshAggPending();
 }
 
 async function renderAggTab(){
@@ -4622,6 +4849,145 @@ const TF_EXTRA_OPTS = {
   joinTypes: [{v:"left",t:"左连接(LEFT)"},{v:"inner",t:"内连接(INNER)"}],
 };
 const TF_OP_DESC = {};
+
+/* ============ 维护中心：规则 / 样本 / 日志 ============ */
+let mtTab = "rules";
+let mtStat = null;
+async function renderMaintPage(){
+  const grid = document.getElementById("grid");
+  grid.innerHTML = `<div class="mt-page">
+    <div class="mt-head">
+      <div><div class="mt-title">维护中心</div>
+        <div class="mt-sub">导入新数据后按规则与训练样本自动维护维度映射 / 聚合归集 / 业务类别</div></div>
+      <div class="mt-actions">
+        <button class="btn ghost" onclick="mtRun()">立即维护</button>
+        <button class="btn" onclick="mtSeed()">初始化训练样本</button>
+      </div>
+    </div>
+    <div class="mt-tabs">
+      <div class="mt-tab ${mtTab==='rules'?'active':''}" onclick="mtSwitch('rules')">匹配规则</div>
+      <div class="mt-tab ${mtTab==='samples'?'active':''}" onclick="mtSwitch('samples')">样本与匹配度</div>
+      <div class="mt-tab ${mtTab==='logs'?'active':''}" onclick="mtSwitch('logs')">运行日志</div>
+    </div>
+    <div id="mtBody" class="mt-body"><div class="mt-empty">加载中…</div></div>
+  </div>`;
+  try{
+    mtStat = await api("/api/maint/stats");
+    mtRenderBody();
+  }catch(e){
+    document.getElementById("mtBody").innerHTML = '<div class="mt-empty">加载失败：'+esc(e.message)+'</div>';
+  }
+}
+function mtSwitch(t){ mtTab=t; renderMaintPage(); }
+function mtRenderBody(){
+  const box=document.getElementById("mtBody"); if(!box||!mtStat) return;
+  if(mtTab==='rules') box.innerHTML = mtRulesHTML();
+  else if(mtTab==='samples') box.innerHTML = mtSamplesHTML();
+  else box.innerHTML = mtLogsHTML();
+}
+function mtRulesHTML(){
+  const rs=mtStat.rules||[];
+  const boardName={category:'业务类别',agg:'聚合归集',mapping:'维度映射'};
+  let h=`<div class="mt-tip">规则按优先级从小到大执行，命中即停。自然语言规则由助手编译成结构化 JSON 后保存；运行时只执行结构，不做语义理解。</div>
+    <div class="mt-bar"><button class="btn" onclick="mtEditRule()">+ 新增规则</button>
+      <span class="mt-count">共 ${rs.length} 条规则</span></div>`;
+  if(!rs.length) return h+'<div class="mt-empty">还没有规则。点「新增规则」，或让助手帮你把一句话编译成规则。</div>';
+  h+='<table class="mt-table"><thead><tr><th>优先级</th><th>板块</th><th>名称</th><th>规则描述</th><th>命中</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  rs.forEach(r=>{
+    h+=`<tr><td>${r.priority}</td><td>${boardName[r.board]||r.board}</td><td>${esc(r.name||'')}</td>`
+      +`<td class="mt-nl">${esc(r.nl_text||'')}</td><td>${r.hit_count}</td>`
+      +`<td>${r.enabled?'<span class="mt-on">启用</span>':'<span class="mt-off">停用</span>'}</td>`
+      +`<td><a href="javascript:;" onclick="mtEditRule(${r.id})">编辑</a> · `
+      +`<a href="javascript:;" onclick="mtToggle(${r.id})">${r.enabled?'停用':'启用'}</a> · `
+      +`<a href="javascript:;" onclick="mtDelRule(${r.id})">删除</a></td></tr>`;
+  });
+  return h+'</tbody></table>';
+}
+function mtSamplesHTML(){
+  const s=mtStat.samples||{};
+  const total=mtStat.samples_total||0;
+  const srcLabel={seed:'清洁版种子', manual:'人工调整', training:'训练写入'};
+  let h=`<div class="mt-tip">训练特征仅取「供应商名称关键字 + 说明核心采购内容」。人工调整即时生效并写入样本库。</div>
+    <div class="mt-cards">
+      <div class="mt-card"><div class="mt-card-n">${total.toLocaleString()}</div><div class="mt-card-l">训练样本总数</div></div>
+      ${Object.entries(s).map(([k,v])=>'<div class="mt-card"><div class="mt-card-n">'+v.toLocaleString()+'</div><div class="mt-card-l">'+(srcLabel[k]||k)+'</div></div>').join('')}
+    </div>`;
+  h+=`<div class="mt-bar"><input id="mtRef" class="mt-input" placeholder="PRPO 单号">
+      <input id="mtCat1" class="mt-input" placeholder="产品类别1">
+      <input id="mtCat2" class="mt-input" placeholder="产品类别2（可空）">
+      <button class="btn" onclick="mtAdjust()">调整并训练</button></div>`;
+  const dist=mtStat.match_dist||{};
+  const entries=Object.entries(dist).sort((a,b)=>b[1]-a[1]);
+  h+='<table class="mt-table"><thead><tr><th>匹配度 / 来源</th><th>行数</th></tr></thead><tbody>'
+    +entries.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.toLocaleString()}</td></tr>`).join('')
+    +'</tbody></table>';
+  return h;
+}
+function mtLogsHTML(){
+  const ls=mtStat.logs||[];
+  if(!ls.length) return '<div class="mt-empty">还没有维护记录。导入新数据后会自动维护，或点「立即维护」。</div>';
+  let h='<table class="mt-table"><thead><tr><th>时间</th><th>板块</th><th>触发</th><th>扫描行</th><th>更新行</th></tr></thead><tbody>';
+  ls.forEach(l=>{ h+=`<tr><td>${esc(l.run_at)}</td><td>${esc(l.board)}</td><td>${esc(l.trigger)}</td><td>${l.new_rows}</td><td>${l.applied}</td></tr>`; });
+  return h+'</tbody></table>';
+}
+function mtEditRule(id){
+  const r=(mtStat.rules||[]).find(x=>x.id===id)||{};
+  const box=document.getElementById("mtBody");
+  box.insertAdjacentHTML('beforeend', `<div class="mt-modal" id="mtModal">
+    <div class="mt-modal-c">
+      <div class="mt-modal-h">${id?'编辑规则':'新增规则'}<a href="javascript:;" onclick="mtCloseModal()">×</a></div>
+      <div class="mt-modal-b">
+        <label>板块</label><select id="mRuleBoard" class="mt-input">
+          <option value="category">业务类别</option><option value="agg">聚合归集</option><option value="mapping">维度映射</option></select>
+        <label>名称</label><input id="mRuleName" class="mt-input" value="${esc(r.name||'')}">
+        <label>自然语言描述（备查）</label><input id="mRuleNL" class="mt-input" value="${esc(r.nl_text||'')}" placeholder="如：供应商为华晨宝马的，产品类别1归为厂家采购">
+        <label>结构化规则 JSON（when/then）</label>
+        <textarea id="mRuleJson" class="mt-textarea" placeholder='{"when":{"field":"供应商名称","op":"contains","value":"华晨宝马"},"then":{"产品类别1":"厂家采购"}}'>${r.rule_json||''}</textarea>
+        <label>优先级（小的先执行）</label><input id="mRulePri" class="mt-input" type="number" value="${r.priority||100}">
+        <div class="mt-err" id="mtErr"></div>
+      </div>
+      <div class="mt-modal-f"><button class="btn ghost" onclick="mtCloseModal()">取消</button>
+        <button class="btn" onclick="mtSaveRule(${id||0})">保存</button></div>
+    </div></div>`);
+  if(r.board) document.getElementById("mRuleBoard").value=r.board;
+}
+function mtCloseModal(){ const m=document.getElementById("mtModal"); if(m) m.remove(); }
+async function mtSaveRule(id){
+  const err=document.getElementById("mtErr"); err.textContent="";
+  let rule; try{ rule=JSON.parse(document.getElementById("mRuleJson").value); }
+  catch(e){ err.textContent="JSON 格式错误："+e.message; return; }
+  const body={board:document.getElementById("mRuleBoard").value,
+    name:document.getElementById("mRuleName").value,
+    nl_text:document.getElementById("mRuleNL").value,
+    rule:rule, priority:parseInt(document.getElementById("mRulePri").value)||100, enabled:1};
+  if(id) body.id=id;
+  try{ await api("/api/maint/rules",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    mtCloseModal(); await renderMaintPage(); toast("规则已保存"); }
+  catch(e){ err.textContent=e.message; }
+}
+async function mtToggle(id){ try{ await api("/api/maint/rules/"+id+"/toggle",{method:"POST"}); await renderMaintPage(); }catch(e){toast(e.message);} }
+async function mtDelRule(id){ if(!confirm("删除这条规则？")) return;
+  try{ await api("/api/maint/rules/"+id,{method:"DELETE"}); await renderMaintPage(); }catch(e){toast(e.message);} }
+async function mtAdjust(){
+  const ref=document.getElementById("mtRef").value.trim();
+  const c1=document.getElementById("mtCat1").value.trim();
+  const c2=document.getElementById("mtCat2").value.trim();
+  if(!ref||!c1){ toast("请填单号与产品类别1"); return; }
+  try{ const r=await api("/api/maint/adjust",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({ref_no:ref,cat1:c1,cat2:c2})}); toast(r.msg||"已调整"); await renderMaintPage(); }
+  catch(e){ toast(e.message); }
+}
+async function mtRun(){
+  if(!confirm("对未分类 / 低置信行按规则与训练样本重新匹配？")) return;
+  toast("正在维护…");
+  try{ const r=await api("/api/maint/run",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    toast(`维护完成：扫描 ${r.scanned} 行，更新 ${r.applied} 行`); await renderMaintPage(); }
+  catch(e){ toast(e.message); }
+}
+async function mtSeed(){
+  try{ const r=await api("/api/maint/seed",{method:"POST"}); toast(`训练样本 ${r.seeded} 行新增，共 ${r.total} 行`); await renderMaintPage(); }
+  catch(e){ toast(e.message); }
+}
 
 async function renderTransformPage(){
   const grid = document.getElementById("grid");
@@ -5761,6 +6127,7 @@ function tfNew(){
 
 (async () => {
   try{ await loadTables(); }catch(e){}
+  try{ await refreshAggPending(); }catch(e){}   // 启动时就把「有新增未映射」红点亮出来
   try{ await restoreViewFromHash(); }catch(e){}
   // 揭幕：视图已恢复（表格数据/模型画布就位），移除首帧占位标记。
   // 用双 rAF 确保模型视图的量算/绘制已完成一帧，避免揭幕后画布塌陷闪一下。

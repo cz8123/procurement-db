@@ -279,6 +279,35 @@ ok = app.type_risks(_c, "fct_prpo", mkrep(["1", "2", "3"]))
 check("全部可转时无风险", ok == [], ok)
 _c.close()
 
+print("\n== G. SSE 进度事件（stream=1） ==")
+
+
+def sse_events(resp):
+    out = []
+    for block in resp.get_data(as_text=True).strip().split("\n\n"):
+        ev, raw = "", ""
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                ev = line[6:].strip()
+            elif line.startswith("data:"):
+                raw += line[5:].strip()
+        if ev and raw:
+            out.append((ev, json.loads(raw)))
+    return out
+
+
+for path, rows, extra in (("/api/import-preview", [dict(BASE[0])], None),
+                          ("/api/import", [dict(BASE[0], **{PK: "TEST-SSE-1"})],
+                           {"conflict_mode": "skip"})):
+    resp = post(path + "?stream=1", make_csv(rows), extra)
+    events = sse_events(resp)
+    progs = [d["pct"] for e, d in events if e == "progress"]
+    last = events[-1] if events else ("", {})
+    check("%s 流式返回进度与结果" % path,
+          resp.status_code == 200 and len(progs) >= 2 and
+          progs == sorted(progs) and last[0] == "result" and last[1].get("ok") is True,
+          (resp.status_code, progs, last[0], last[1].get("error")))
+
 print("\n" + "=" * 70)
 print(f"结果：通过 {PASS} 项，失败 {FAIL} 项")
 print("=" * 70)

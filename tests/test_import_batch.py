@@ -5,6 +5,7 @@
 一张表失败不影响其它表、写入前备份、表范围校验。
 """
 import io
+import json
 import os
 import shutil
 import sqlite3
@@ -196,7 +197,37 @@ v = c.execute('SELECT "%s" FROM "%s" WHERE "%s"=?' % (d1, T1, PK1),
 c.close()
 check("库里字段仍是正式值（未被草稿覆盖）", v == official[i2], (v, official[i2]))
 
-print("\n== G. 备份清理 ==")
+print("\n== G. SSE 进度事件（stream=1） ==")
+
+
+def sse_events(resp):
+    out = []
+    for block in resp.get_data(as_text=True).strip().split("\n\n"):
+        ev, raw = "", ""
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                ev = line[6:].strip()
+            elif line.startswith("data:"):
+                raw += line[5:].strip()
+        if ev and raw:
+            out.append((ev, json.loads(raw)))
+    return out
+
+
+for path, extra in (("/api/import-batch-preview", None),
+                    ("/api/import-batch", [T2])):
+    resp = post(path + "?stream=1", XLSX, extra, "skip")
+    events = sse_events(resp)
+    progs = [d["pct"] for e, d in events if e == "progress"]
+    last = events[-1] if events else ("", {})
+    check("%s 流式返回进度与结果" % path,
+          resp.status_code == 200 and len(progs) >= 2 and
+          progs == sorted(progs) and last[0] == "result" and last[1].get("ok") is True,
+          (resp.status_code, progs, last[0], last[1].get("error")))
+    check("%s 进度带中文阶段说明" % path,
+          all(d.get("msg") for e, d in events if e == "progress"), events)
+
+print("\n== H. 备份清理 ==")
 if os.path.exists(COPY):
     os.remove(COPY)
 

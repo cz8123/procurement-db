@@ -4,13 +4,16 @@
     EntServ Malaysia Sdn. Bhd.   vs   EntServMalaysiaSdn.Bhd.
     深圳市菲格文化传媒有限公司     vs   深圳市菲格文化传媒有限公 司
 
-做法（不改原表，只新增映射表）：
+做法（不改 fct_* 原文，只新增映射表与一列派生视图）：
     1. norm_key()：全半角统一（NFKC）→ 去掉所有空白（含全角空格/不换行空格）
        → 去掉标点 → casefold，得到归一键；
     2. 同一归一键下的多个原文，选一个「规范名」（频次最高 + 格式最规范）；
+       名称来源包含 fct_po / fct_prpo / fct_supplier「Vendor Name」；
     3. 写入 dim_supplier_alias（别名 → 规范名），来源 auto / manual；
        manual 行永不被自动重算覆盖，供人工纠偏（同名但确属两家公司时）；
-    4. 建视图 vw_supplier_dedup，分析时 JOIN 它即可按规范名聚合。
+    4. 给供应商列表 fct_supplier 增加派生列「供应商归集名」（按 Vendor Name 归集），
+       PRPO 每行用「供应商 AVL 编号」反查 Vendor Code 后再取这个归集名。
+    旧版只读视图 vw_supplier_dedup 已移除（无人使用，管理台侧栏也不再显示）。
 
 用法：
     python supplier_dedup.py --report     # 只读，列出会被合并的组（默认）
@@ -98,12 +101,18 @@ def pick_canonical(items):
 
 
 def collect(con):
-    """收集两张事实表里的供应商原文及出现次数（fct_po 与 fct_prpo 合并计数）。"""
+    """收集供应商原文及出现次数：fct_po、fct_prpo 与供应商列表的 Vendor Name。
+
+    11-30 起把供应商列表也纳入：PRPO 按 AVL 编号反查列表后要用列表的归集名，
+    列表里的写法必须先进入同一套别名归并，否则两边规范名会打架。
+    """
     cnt = defaultdict(int)
     for sql in ('SELECT 供应商名称, COUNT(*) FROM fct_po '
                 'WHERE 供应商名称 IS NOT NULL AND TRIM(供应商名称)<>\'\' GROUP BY 1',
                 'SELECT 供应商名称, COUNT(*) FROM fct_prpo '
-                'WHERE 供应商名称 IS NOT NULL AND TRIM(供应商名称)<>\'\' GROUP BY 1'):
+                'WHERE 供应商名称 IS NOT NULL AND TRIM(供应商名称)<>\'\' GROUP BY 1',
+                'SELECT "Vendor Name", COUNT(*) FROM fct_supplier '
+                'WHERE "Vendor Name" IS NOT NULL AND TRIM("Vendor Name")<>\'\' GROUP BY 1'):
         for name, n in con.execute(sql):
             cnt[name] += n
     return cnt
@@ -122,8 +131,58 @@ def ensure_table(con):
         别名 TEXT PRIMARY KEY, 规范名 TEXT NOT NULL, 归一键 TEXT,
         来源 TEXT NOT NULL DEFAULT 'auto', 备注 TEXT)''')
     con.execute('CREATE INDEX IF NOT EXISTS ix_sup_alias_norm ON dim_supplier_alias(归一键)')
-    con.execute('''CREATE VIEW IF NOT EXISTS vw_supplier_dedup AS
-        SELECT 别名 AS 原文名, 规范名, 归一键, 来源 FROM dim_supplier_alias''')
+
+
+# 供应商列表上的派生列：不覆盖 Vendor Name 原文，只多一列归集名
+VENDOR_GROUP_COL = "供应商归集名"
+
+
+def sync_vendor_list(con, quiet=False):
+    """在 fct_supplier 建/刷新「供应商归集名」。
+
+    11-30 用户口径：**列表里只有一种写法的供应商，沿用原文不改名**
+    （如「浦诺菲新材料有限公司-Punofi New Materials Co., Ltd.」不能改成 PRPO 里
+    更常见的 Profilm 写法）。只有列表中同一归一键出现多个写法时才选一个组内规范名。
+    PRPO 以 AVL 编号反查这张表（`Vendor Code` → 归集名），所以归集名必须来自列表本身。
+    """
+    cols = {r[1] for r in con.execute('PRAGMA table_info(fct_supplier)')}
+    if VENDOR_GROUP_COL not in cols:
+        con.execute('ALTER TABLE fct_supplier ADD COLUMN "%s" TEXT' % VENDOR_GROUP_COL)
+
+    # 默认沿用原文；只有多个写法的组才在下面覆盖。
+    con.execute('UPDATE fct_supplier SET "{0}" = "Vendor Name"'.format(VENDOR_GROUP_COL))
+
+    cnt = defaultdict(int)
+    for name, n in con.execute(
+            'SELECT "Vendor Name", COUNT(*) FROM fct_supplier '
+            'WHERE "Vendor Name" IS NOT NULL AND TRIM("Vendor Name")<>\'\' GROUP BY 1'):
+        cnt[name] += n
+    groups = defaultdict(list)
+    for name, n in cnt.items():
+        groups[norm_key(name)].append((name, n))
+
+    manual = {r[0]: r[1] for r in con.execute(
+        "SELECT 别名, 规范名 FROM dim_supplier_alias WHERE 来源='manual'")} \
+        if con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                       "AND name='dim_supplier_alias'").fetchone()[0] else {}
+
+    changed = 0
+    for _key, items in groups.items():
+        if len(items) < 2:
+            continue                      # 列表中只有一种写法 → 保留原文
+        canon = next((manual[n] for n, _ in items if n in manual), None) \
+            or pick_canonical(items)
+        names = [n for n, _ in items]
+        con.execute('UPDATE fct_supplier SET "{0}"=? WHERE "Vendor Name" IN ({1})'.format(
+            VENDOR_GROUP_COL, ",".join("?" * len(names))), [canon] + names)
+        changed += sum(1 for n in names if n != canon)
+
+    con.commit()
+    if not quiet:
+        n = con.execute('SELECT COUNT(*) FROM fct_supplier WHERE "{0}" IS NOT NULL'
+                        .format(VENDOR_GROUP_COL)).fetchone()[0]
+        print("供应商列表已刷新派生列「%s」：%s 行，其中 %s 行因多种写法被归集；"
+              "单写法供应商沿用 Vendor Name 原文。" % (VENDOR_GROUP_COL, n, changed))
 
 
 def build(con, apply=False, quiet=False):
@@ -180,18 +239,22 @@ def build(con, apply=False, quiet=False):
         'INSERT OR REPLACE INTO dim_supplier_alias(别名,规范名,归一键,来源,备注) '
         'VALUES (?,?,?,?,?)', rows)
     con.commit()
+    # 旧版只读视图已无人使用：应用时顺手清掉，管理台侧栏也不再出现
+    con.execute("DROP VIEW IF EXISTS vw_supplier_dedup")
+    con.commit()
+    sync_vendor_list(con, quiet=quiet)
     if quiet:
         return
     print("\n已写入 dim_supplier_alias：%d 行（原 %d 行，manual 行保留）。" % (len(rows), backup))
-    print("视图 vw_supplier_dedup 可用；分析时按规范名聚合：")
-    print("  SELECT COALESCE(a.规范名, f.供应商名称) 供应商, SUM(...) FROM fct_po f "
-          "LEFT JOIN vw_supplier_dedup a ON a.原文名=f.供应商名称 GROUP BY 1")
+    print("PRPO 供应商以 AVL 反查 fct_supplier 的「供应商归集名」为准；"
+          "别名表只用于 AVL 缺失时的回退与人工纠偏。")
 
 
 def main():
     ap = argparse.ArgumentParser(description="供应商名称归并（空格/大小写/标点变体）")
     ap.add_argument("--report", action="store_true", help="只读：列出会被合并的组（默认）")
-    ap.add_argument("--apply", action="store_true", help="写入 dim_supplier_alias 与视图")
+    ap.add_argument("--apply", action="store_true",
+                    help="写入 dim_supplier_alias 与供应商列表的归集名列，清理旧视图")
     ap.add_argument("--db", default=DB)
     args = ap.parse_args()
     con = sqlite3.connect(args.db)

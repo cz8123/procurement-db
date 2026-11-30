@@ -76,7 +76,7 @@ function chk(name, cond, extra) {
   chk("每页 150 行", rowsShown === 150, String(rowsShown));
   chk("分页信息", (await txt(".ag-pager")).includes("第 1 / 2 页"), await txt(".ag-pager"));
   chk("表格只有 3 列（原始值/行数/聚合值）",
-      (await p.$$eval(".ag-table thead th", e => e.length)) === 3);
+      (await p.$$eval("#agListWrap .ag-table thead th", e => e.length)) === 3);
   chk("提示尚未保存映射（新建态）",
       (await txt("#agSaveHint")).includes("新建"), await txt("#agSaveHint"));
 
@@ -153,8 +153,8 @@ function chk(name, cond, extra) {
       JSON.stringify(await p.evaluate(() => agg.extraCols)) === JSON.stringify(["子类别en"]),
       JSON.stringify(await p.evaluate(() => agg.extraCols)));
   chk("表格多出 1 列（原始值/行数/聚合值/子类别en）",
-      (await p.$$eval(".ag-table thead th", e => e.length)) === 4,
-      String(await p.$$eval(".ag-table thead th", e => e.length)));
+      (await p.$$eval("#agListWrap .ag-table thead th", e => e.length)) === 4,
+      String(await p.$$eval("#agListWrap .ag-table thead th", e => e.length)));
   chk("表头显示附加字段名", (await txt(".ag-table thead")).includes("子类别en"),
       await txt(".ag-table thead"));
   const exVal = await p.evaluate(rows => {
@@ -216,7 +216,7 @@ function chk(name, cond, extra) {
   chk("刷新后附加字段列仍在", JSON.stringify(keepEx.cols) === JSON.stringify(["子类别en"]),
       JSON.stringify(keepEx.cols));
   chk("刷新后附加字段值仍在", keepEx.v === "SubA", String(keepEx.v));
-  chk("刷新后表格列数不变", (await p.$$eval(".ag-table thead th", e => e.length)) === 4);
+  chk("刷新后表格列数不变", (await p.$$eval("#agListWrap .ag-table thead th", e => e.length)) === 4);
 
   console.log("=== 9. 维度表被删后保存能自愈（不是报错卡死）===");
   // 模拟用户在表格页把维度表删掉，聚合页还缓存着旧 task
