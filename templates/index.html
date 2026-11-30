@@ -1335,6 +1335,28 @@
             onchange="onImportMode()"> 追加到现有数据表</label>
           <label style="cursor:pointer;"><input type="radio" name="importMode" value="newdim"
             onchange="onImportMode()"> 新建一张独立维度表</label>
+          <label style="cursor:pointer;"><input type="radio" name="importMode" value="batch"
+            onchange="onImportMode()"> 整本 Excel 一次导入（自动识别全部工作表）</label>
+        </div>
+      </div>
+      <div id="batchModeBox" style="display:none;">
+        <div class="hint" style="line-height:1.7;margin-bottom:8px;">
+          选一次 KUBE 导出的 Excel，自动识别里面所有工作表（供应商、前置审批、框架协议、物料、PRPO、PO），
+          逐表校验后勾选要导入的表，一次写入。每张表各记各的新增/一致/冲突，写入前整库备份一次。
+        </div>
+        <div id="batchPreview" style="display:none;">
+          <div style="display:flex;align-items:center;gap:12px;margin:6px 0 8px;font-size:13px;">
+            <label style="cursor:pointer;"><input type="checkbox" id="batchAll" checked onchange="onBatchAll()"> 全选</label>
+            <span id="batchFound" class="hint"></span>
+          </div>
+          <div style="max-height:360px;overflow:auto;border:1px solid var(--border);border-radius:6px;">
+            <table class="ag-table" id="batchTable"><thead><tr>
+              <th style="width:36px;"></th><th>工作表 / 目标表</th><th style="width:80px;">有效行</th>
+              <th style="width:80px;">主键</th><th style="width:92px;">新增/一致/冲突</th>
+              <th style="width:100px;">状态</th>
+            </tr></thead><tbody></tbody></table>
+          </div>
+          <div id="batchWarn" class="result" style="display:none;margin-top:8px;"></div>
         </div>
       </div>
       <div id="appendModeBox">
@@ -1363,7 +1385,7 @@
       <div class="field">
         <label>数据文件</label>
         <input type="file" id="importFile" accept=".csv,.txt,.xlsx,.xlsm">
-        <div class="hint" style="margin-top:4px;">Excel 自动读取与目标表同名的工作表。</div>
+        <div class="hint" style="margin-top:4px;" id="importFileHint">Excel 自动读取与目标表同名的工作表。</div>
       </div>
       <div style="display:flex;gap:10px;">
         <button class="btn ghost" onclick="startPreview()">① 校验文件</button>
@@ -2599,6 +2621,9 @@ async function openImport(){
   document.getElementById("importPlan").style.display = "none";
   document.getElementById("importFollowup").style.display = "none";
   document.getElementById("importFollowup").innerHTML = "";
+  imp.batch = null;
+  document.getElementById("batchAll").checked = true;
+  const _bt = document.querySelector("#batchTable tbody"); if(_bt) _bt.innerHTML = "";
   document.getElementById("confirmImportBtn").disabled = true;
   document.getElementById("previewHint").textContent = "";
   const _ar = document.querySelector('input[name=importMode][value=append]');
@@ -2615,12 +2640,17 @@ function onImportMode(){
   const m = importMode();
   document.getElementById("appendModeBox").style.display = m==="append" ? "block":"none";
   document.getElementById("newDimBox").style.display = m==="newdim" ? "block":"none";
-  ["previewBox","newPreviewBox","importPlan","importResult","importWarn","importFollowup"].forEach(id=>{
+  document.getElementById("batchModeBox").style.display = m==="batch" ? "block":"none";
+  document.getElementById("importFileHint").textContent = m==="batch"
+    ? "选一份 KUBE 导出的 Excel，下面的工作表列表会自动识别，无需逐表选择。"
+    : "Excel 自动读取与目标表同名的工作表。";
+  ["previewBox","newPreviewBox","batchPreview","importPlan","importResult","importWarn","importFollowup"].forEach(id=>{
     const el=document.getElementById(id); if(el) el.style.display="none";
   });
   const btn = document.getElementById("confirmImportBtn");
   btn.disabled = true;
-  btn.textContent = m==="newdim" ? "② 确认建表" : "② 确认导入";
+  btn.textContent = m==="newdim" ? "② 确认建表"
+    : m==="batch" ? "② 确认批量导入" : "② 确认导入";
   document.getElementById("importFootHint").textContent = "";
 }
 function renderNewPreview(rep){
@@ -2692,6 +2722,94 @@ async function confirmNewTable(){
     btn.disabled = false;
   }
 }
+/* ---- 整本 Excel 一次导入：一次校验全部工作表，勾选后一次写入 ---- */
+async function startBatchPreview(fd){
+  try{
+    const rep = await api("/api/import-batch-preview", {method:"POST", body:fd});
+    imp.batch = rep;
+    renderBatchPreview(rep);
+  }catch(e){
+    document.getElementById("previewHint").textContent = "";
+    showResult("importWarn", false, "校验失败: "+e.message);
+  }
+}
+function renderBatchPreview(rep){
+  const box = document.getElementById("batchPreview");
+  box.style.display = "block";
+  document.getElementById("previewHint").textContent = "";
+  document.getElementById("batchFound").textContent =
+    `识别到 ${rep.found} 张可导入工作表（共 ${rep.total} 张）`;
+  const rows = rep.sheets.map((s,i)=>{
+    if(s.error) return `<tr style="opacity:.55;"><td></td>`
+      + `<td>${esc(s.label||s.table)}<div class="hint">${esc(s.sheet||"")}</div></td>`
+      + `<td colspan="3"></td><td class="hint">${esc(s.error)}</td></tr>`;
+    const ok = !!s.can_import;
+    const st = ok
+      ? (s.conflict?`<span style="color:var(--warn);">${s.conflict} 行冲突</span>`
+                   :`<span style="color:var(--ok);">可导入</span>`)
+      : `<span style="color:var(--danger);">${s.missing_pk_col?"缺主键":"无有效行"}</span>`;
+    const cols = s.file_cols_not_in_db && s.file_cols_not_in_db.length
+      ? `<div class="hint" style="color:var(--warn);">库里没有的列：${esc(s.file_cols_not_in_db.join("、"))}（将忽略）</div>` : "";
+    return `<tr><td><input type="checkbox" class="batch-cb" data-table="${esc(s.table)}" ${ok?"checked":"disabled"}></td>`
+      + `<td><b>${esc(s.label||s.table)}</b><div class="hint">${esc(s.table)} · ${esc(s.sheet||"")}</div>${cols}</td>`
+      + `<td>${s.valid.toLocaleString()} / ${s.rows.toLocaleString()}</td>`
+      + `<td class="hint">${esc(s.pk||"")}</td>`
+      + `<td>${s.new.toLocaleString()} / ${s.same.toLocaleString()} / ${s.conflict.toLocaleString()}</td>`
+      + `<td>${st}</td></tr>`;
+  }).join("");
+  document.querySelector("#batchTable tbody").innerHTML = rows;
+  const any = rep.sheets.some(s=>s.can_import);
+  document.getElementById("batchAll").checked = any;
+  document.getElementById("confirmImportBtn").disabled = !any;
+  document.getElementById("importFootHint").textContent = any
+    ? "已勾选可导入的工作表；默认只加新行、不改已有行。"
+    : "没有识别到可导入的工作表，请确认上传的是 KUBE 采购数据导出 Excel。";
+}
+function onBatchAll(){
+  const on = document.getElementById("batchAll").checked;
+  document.querySelectorAll(".batch-cb:not(:disabled)").forEach(c=>{ c.checked = on; });
+  document.getElementById("confirmImportBtn").disabled =
+    ![...document.querySelectorAll(".batch-cb:checked")].length;
+}
+async function confirmBatchImport(){
+  const file = document.getElementById("importFile").files[0];
+  if(!file){ toast("请先选择文件"); return; }
+  const tables = [...document.querySelectorAll(".batch-cb:checked")].map(x=>x.dataset.table);
+  if(!tables.length){ toast("请至少勾选一张工作表"); return; }
+  const mode = (document.querySelector('input[name=conflictMode]:checked')||{}).value || "skip";
+  if(mode !== "skip" && !confirm(`将用新数据覆盖勾选表中 ${tables.length} 张表的冲突行，`
+    + `这会改动事实表且不可撤销，继续？`)) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("tables", tables.join(","));
+  fd.append("conflict_mode", mode);
+  const btn = document.getElementById("confirmImportBtn");
+  btn.disabled = true; btn.textContent = "导入中…";
+  try{
+    const r = await api("/api/import-batch", {method:"POST", body:fd});
+    const lines = r.results.map(x=> x.ok
+      ? `✓ ${esc(x.table)}：新增 ${x.inserted}，与库一致 ${x.same}`
+        + (x.updated?`，覆盖 ${x.updated}`:"")
+        + (x.conflict?`，冲突 ${x.conflict} 行（未改）`:"")
+      : `✗ ${esc(x.table)}：${esc(x.error)}`);
+    let msg = `完成 ${r.tables_done} 张表，失败 ${r.tables_failed} 张；`
+      + `合计新增 ${r.inserted_total} 行，覆盖 ${r.updated_total} 行。\n`
+      + lines.join("\n");
+    if(r.backup) msg += `\n\n写入前已备份：${esc(r.backup)}`;
+    msg += `\n\n提醒：事实表新增行后，需重跑 python dash_build.py 刷新看板底表。`;
+    showResult("importResult", true, msg);
+    document.getElementById("importResult").scrollIntoView({block:"nearest",behavior:"smooth"});
+    toast(`批量导入完成：${r.tables_done} 张表，新增 ${r.inserted_total} 行`);
+    await Promise.all([loadTables(), loadQualitySilent()]);
+    document.getElementById("importFootHint").textContent = "批量导入完成，可关闭本窗口。";
+  }catch(e){
+    showResult("importResult", false, "批量导入失败: "+e.message);
+    toast("批量导入失败：" + e.message);
+  }finally{
+    btn.disabled = false; btn.textContent = "② 确认批量导入";
+  }
+}
+
 async function startPreview(){
   const file = document.getElementById("importFile").files[0];
   if(!file){ toast("请先选择文件"); return; }
@@ -2700,6 +2818,7 @@ async function startPreview(){
     const el=document.getElementById(id); el.style.display="none"; el.textContent="";
   });
   document.getElementById("previewHint").textContent = "校验中…";
+  if(importMode() === "batch") return startBatchPreview(fd);
   if(importMode() === "newdim"){
     fd.append("table", document.getElementById("newTableName").value.trim());
     fd.append("label", document.getElementById("newTableLabel").value.trim());
@@ -2918,6 +3037,7 @@ function renderFollowup(r){
 }
 async function confirmImport(){
   if(importMode() === "newdim") return confirmNewTable();
+  if(importMode() === "batch") return confirmBatchImport();
   if(!imp.table) return;
   const file = document.getElementById("importFile").files[0];
   if(!file){ toast("请先选择文件"); return; }

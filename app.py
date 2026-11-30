@@ -25,6 +25,7 @@ import json
 import time
 import sys
 import shutil
+import tempfile
 import datetime
 import subprocess
 import threading
@@ -1639,6 +1640,195 @@ def api_import_preview():
     plan.pop("conflict_keys", None)   # 冲突主键只在执行时用，预览不必回传
     rep.pop("valid_rows", None)       # 预览不返回大数据
     return jsonify({"ok": True, **rep, "plan": plan})
+
+
+# ---------------------------------------------------------------------------
+# 整本 Excel 一次导入：一次上传，自动识别工作簿里的全部事实表，逐表校验/勾选写入
+#   复用单表的 _analyze_rows / classify_import / _apply_conflicts，保证口径一致。
+# ---------------------------------------------------------------------------
+def _save_upload_xlsx(f):
+    """把上传的 xlsx 落一份临时文件，返回路径（调用方负责删除）。"""
+    data = f.stream.read()
+    with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
+        tmp.write(data)
+        return tmp.name
+
+
+def _batch_analyze(path, tables=None):
+    """一次打开工作簿，逐张工作表生成校验报告。
+
+    tables=None 表示识别全部（XLSX_SHEET_OF_TABLE 里有的）；否则只解析指定表。
+    返回 {table: report}；报告里带 valid_rows，供写入阶段直接使用。
+    """
+    try:
+        import openpyxl  # noqa: F401
+    except ImportError:
+        raise ValueError("服务端缺少 openpyxl，无法读取 Excel")
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    out = {}
+    try:
+        names = set(wb.sheetnames)
+        for table, sheet in db.XLSX_SHEET_OF_TABLE.items():
+            if tables is not None and table not in tables:
+                continue
+            if sheet not in names:
+                out[table] = {"error": f"工作簿中没有工作表「{sheet}」"}
+                continue
+            ws = wb[sheet]
+            it = ws.iter_rows(values_only=True)
+            header = next(it, None)
+            if header is None:
+                out[table] = {"error": f"工作表「{sheet}」为空"}
+                continue
+            raw_header = ["" if h is None else str(h).strip() for h in header]
+            out[table] = _analyze_rows(table, raw_header, it, None,
+                                       kind="xlsx", sheet=sheet)
+    finally:
+        wb.close()
+    return out
+
+
+def _batch_summary(table, rep, plan):
+    """批量预览里每张表的精简摘要（不回传 valid_rows 等大数据）。"""
+    c = rep["counts"]
+    mapped = sum(1 for m in rep["header_mapping"] if m.get("matched"))
+    return {
+        "table": table, "label": TABLE_LABELS.get(table, (table, ""))[0],
+        "sheet": rep.get("sheet"), "pk": rep["pk"],
+        "rows": c["total"], "valid": c["valid"],
+        "blank_pk": c["blank_pk"], "col_mismatch": c["col_mismatch"],
+        "dup_in_file": c["dup_in_file"], "amount_warn": c["amount_warn"],
+        "header_total": len(rep["header_mapping"]), "header_mapped": mapped,
+        "can_import": bool(rep["can_import"] and c["valid"] > 0),
+        "missing_pk_col": rep["missing_pk_col"],
+        "new": plan["new"], "same": plan["same"], "conflict": plan["conflict"],
+        "file_cols_not_in_db": plan["file_cols_not_in_db"],
+        "conflict_fields": plan["conflict_fields"][:5],
+    }
+
+
+@app.route("/api/import-batch-preview", methods=["POST"])
+def api_import_batch_preview():
+    """一次上传整本 Excel，预览全部可识别工作表的导入计划（只读）。"""
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"ok": False, "error": "未收到文件"}), 400
+    if not (f.filename or "").lower().endswith((".xlsx", ".xlsm")):
+        return jsonify({"ok": False, "error": "整本一次导入只支持 Excel（.xlsx / .xlsm）文件"}), 400
+    path = _save_upload_xlsx(f)
+    try:
+        try:
+            reports = _batch_analyze(path)
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        con = get_con()
+        try:
+            items = []
+            for table, rep in reports.items():
+                if rep.get("error"):
+                    items.append({"table": table,
+                                  "label": TABLE_LABELS.get(table, (table, ""))[0],
+                                  "sheet": rep.get("sheet"), "error": rep["error"],
+                                  "can_import": False})
+                    continue
+                plan = classify_import(con, table, rep)
+                items.append(_batch_summary(table, rep, plan))
+        finally:
+            con.close()
+        # 按界面熟悉的顺序列出：供应商 → 前置审批 → 框架协议 → 物料 → PRPO → PO
+        order = {t: i for i, t in enumerate(db.XLSX_SHEET_OF_TABLE)}
+        items.sort(key=lambda x: order.get(x["table"], 99))
+        return jsonify({"ok": True, "sheets": items,
+                        "found": sum(1 for x in items if not x.get("error")),
+                        "total": len(items)})
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+@app.route("/api/import-batch", methods=["POST"])
+def api_import_batch():
+    """把选中的多张工作表一次写入；每张表独立事务，一张失败不影响其它表。"""
+    f = request.files.get("file")
+    tables = [x.strip() for x in (request.form.get("tables") or "").split(",") if x.strip()]
+    mode = (request.form.get("conflict_mode") or "skip").strip().lower()
+    fields = [x.strip() for x in (request.form.get("conflict_fields") or "").split(",")
+              if x.strip()]
+    unknown = [t for t in tables if t not in db.XLSX_SHEET_OF_TABLE]
+    if not f or not f.filename:
+        return jsonify({"ok": False, "error": "未收到文件"}), 400
+    if not tables:
+        return jsonify({"ok": False, "error": "没有勾选任何工作表"}), 400
+    if unknown:
+        return jsonify({"ok": False, "error": "不在批量导入范围的表：" + "、".join(unknown)}), 400
+    if mode not in ("skip", "overwrite", "fields"):
+        mode = "skip"
+    path = _save_upload_xlsx(f)
+    backup = None
+    try:
+        try:
+            reports = _batch_analyze(path, set(tables))
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        backup = _db_backup("batch_import")
+        con = get_con()
+        results = []
+        try:
+            for table in tables:
+                rep = reports.get(table)
+                if not rep or rep.get("error"):
+                    results.append({"table": table, "ok": False,
+                                    "error": (rep or {}).get("error", "工作表解析失败")})
+                    continue
+                if rep["missing_pk_col"]:
+                    results.append({"table": table, "ok": False,
+                                    "error": f"缺少主键列「{rep['pk']}」"})
+                    continue
+                if not rep["counts"]["valid"]:
+                    results.append({"table": table, "ok": False,
+                                    "error": "没有可导入的有效数据行"})
+                    continue
+                try:
+                    plan = classify_import(con, table, rep)
+                    insert_cols = rep["db_columns"]
+                    col_list = ",".join(db.qid(c) for c in insert_cols)
+                    ph = ",".join("?" * len(insert_cols))
+                    sql = f"INSERT OR IGNORE INTO {db.qid(table)} ({col_list}) VALUES ({ph})"
+                    before = con.total_changes
+                    con.executemany(sql, rep["valid_rows"])
+                    inserted = con.total_changes - before
+                    updated = 0
+                    if mode in ("overwrite", "fields") and plan["conflict"]:
+                        updated = _apply_conflicts(con, table, rep, plan, mode, fields)
+                    con.commit()
+                    c = rep["counts"]
+                    results.append({
+                        "table": table, "ok": True, "inserted": inserted,
+                        "same": plan["same"], "conflict": plan["conflict"],
+                        "updated": updated, "valid": c["valid"],
+                        "blank_pk": c["blank_pk"], "dup_in_file": c["dup_in_file"],
+                        "file_cols_not_in_db": plan["file_cols_not_in_db"],
+                    })
+                except Exception as e:
+                    con.rollback()
+                    results.append({"table": table, "ok": False, "error": str(e)})
+        finally:
+            con.close()
+        return jsonify({
+            "ok": True, "results": results, "backup": backup,
+            "tables_done": sum(1 for r in results if r.get("ok")),
+            "tables_failed": sum(1 for r in results if not r.get("ok")),
+            "inserted_total": sum(r.get("inserted", 0) for r in results),
+            "updated_total": sum(r.get("updated", 0) for r in results),
+        })
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------
