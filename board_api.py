@@ -1041,15 +1041,14 @@ def contracts_csv():
 # Detail 页大表格：区域 / 公司 / 类别 / 供应商 / 采购方法 / 说明 / PRPO金额 / PO Paid
 # 每列都可搜索（LIKE）、筛选（多选取值 / 数值区间）、排序；三级树 + 全集合计，不分页。
 DETAIL_TEXT = {
-    "region": "Region", "city": "City", "company": "Company", "category": "Category",
-    "sub": "Sub-Category",
+    "region": "Region", "city": "City", "company": "Company",
+    # 业务类别1/2/3 + 部门类别：来自 dim_fc_category（按 prpo单号 1:1 JOIN）
+    "cat1": "Business Category 1", "cat2": "Business Category 2",
+    "cat3": "Business Category 3", "deptcat": "Department Category",
     # 表头短名（显示名以 board.js 的 DT_COLS 为准，这里只作语义标注）
     "supplier": "Supplier", "method": "Method",
     # 豁免理由 / 单一来源理由 两列互斥（FY2627 同时非空 0 条），合并成一列
     "reason": "Reason",
-    # 财政年度：行级字段 dash_po.FY（FY2425/FY2526/FY2627），跨财年日期范围时
-    # 同一张表会同时出现多个财年，所以每行带出自己的 FY 并支持按财年筛选
-    "fy": "FY",
 }
 # 长文本列：只给「搜索」，不给取值勾选（说明有 4 万多种，勾选没意义）
 DETAIL_LONG = {"note"}
@@ -1061,17 +1060,17 @@ DETAIL_EXPR = {
     # 不用再 JOIN fct_company_location；城市是区域的下级、公司的上级（五级树）
     "city": 'p."City_cn"',
     "company": 'p."Company_cn"',
-    "category": 'p."Category"',
-    # 采购子类别：走 dim_agg 聚合（244 原始值 → 144 聚合名），与筛选口径同一表达式
-    "sub": SUB_EXPR,
+    # 业务类别1/2/3 + 部门类别：dim_fc_category 按 prpo单号 1:1 JOIN（46321/46321 命中）
+    "cat1": 'fc."业务类别1"',
+    "cat2": 'fc."业务类别2"',
+    "cat3": 'fc."业务类别3"',
+    "deptcat": 'fc."部门类别"',
     "supplier": 'p."Supplier_cn"',
     "method": 'p."Procurement Method"',
     # 豁免单一来源的理由 与 单一来源采购理由 不会同时出现，合并一列：
     # 优先取 dim_agg 的聚合值，聚合表里没有该原始值就回落原文
     "reason": ('COALESCE(mx."豁免单一来源的理由", f."豁免单一来源的理由", '
                'ms."单一来源采购理由", f."单一来源采购理由")'),
-    # 财政年度：dash_po 上已有的行级字段，与日期表 FiscalYearName 一致
-    "fy": 'p."FY"',
     # fct_prpo.说明 → dash_po."Note"（PRPO 的申请说明）
     "note": 'p."Note"',
     # 申请日期：dash_po."Date" 已是 ISO 文本，直接显示/排序，不参与金额换算
@@ -1087,6 +1086,7 @@ DETAIL_SELECT = ', '.join(
 DETAIL_BASE = ('FROM dash_po p JOIN dash_calendar c '
                'ON p."Date"=c."Date" '
                'LEFT JOIN fct_prpo f ON f."表单编号"=p."No." '
+               'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." '
                'LEFT JOIN dim_agg_豁免单一来源的理由 mx '
                'ON mx."原始值"=f."豁免单一来源的理由" '
                'LEFT JOIN dim_agg_单一来源采购理由 ms '
@@ -1195,27 +1195,19 @@ def detail():
             'GROUP BY 1, 2, 3 ORDER BY 1, 2, 6 DESC'
             % (DETAIL_EXPR["region"], DETAIL_EXPR["city"], DETAIL_EXPR["company"],
                DETAIL_EXPR["amount"], DETAIL_EXPR["paid"], base), params)]
-        # 第四级（类目）小计：Region → Company → Category → 明细
-        gt = [dict(r) for r in c.execute(
-            'SELECT %s region, %s city, %s company, %s category, COUNT(*) n, '
-            'SUM(%s) amount, SUM(%s) paid %s '
-            'GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 7 DESC'
-            % (DETAIL_EXPR["region"], DETAIL_EXPR["city"], DETAIL_EXPR["company"],
-               DETAIL_EXPR["category"], DETAIL_EXPR["amount"], DETAIL_EXPR["paid"], base), params)]
-        for group in (rt, yt, ct, gt):
+        # 业务类别/部门类别为普通显示列，不再有第四级类目分组（Region→City→Company→明细）
+        for group in (rt, yt, ct):
             for r in group:
                 r["region"] = r["region"] or ""
                 if "city" in r:
                     r["city"] = r["city"] or ""
                 if "company" in r:
                     r["company"] = r["company"] or ""
-                if "category" in r:
-                    r["category"] = r["category"] or ""
                 for k in ("amount", "paid"):
                     r[k] = None if r[k] is None else round(r[k] / rate, 2)
         return jsonify({"rows": rows, "total": int(tot["n"] or 0), "sums": sums,
                         "regionTotals": rt, "cityTotals": yt,
-                        "companyTotals": ct, "categoryTotals": gt,
+                        "companyTotals": ct,
                         "fy": fy, "cur": cur, "rate": rate,
                         "columns": list(DETAIL_TEXT) + ["note", "date", "amount", "paid"]})
     finally:

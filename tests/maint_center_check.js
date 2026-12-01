@@ -15,23 +15,25 @@ function chk(name, cond, extra){ if(cond){PASS++;console.log('  OK  '+name);}els
   const navActive = await page.evaluate(()=>document.getElementById('navMaint')?.classList.contains('active'));
   chk('导航高亮维护中心', navActive===true);
 
-  // Tab 切换
-  await page.evaluate(()=>document.querySelectorAll('.mt-tab')[1].click());
+  // Tab 切换（按文本定位，避免新增 Tab 后索引偏移）
+  const tabIdx = name => page.evaluate(n=>[...document.querySelectorAll('.mt-tab')].findIndex(x=>x.textContent.includes(n)), name);
+  await page.evaluate(i=>document.querySelectorAll('.mt-tab')[i].click(), await tabIdx('样本'));
   await new Promise(r=>setTimeout(r,300));
   chk('样本Tab显示训练卡片', (await page.$$('.mt-card')).length>=2);
   chk('样本Tab有调整输入框', await page.$('#mtRef')!==null);
-  await page.evaluate(()=>document.querySelectorAll('.mt-tab')[2].click());
+  await page.evaluate(i=>document.querySelectorAll('.mt-tab')[i].click(), await tabIdx('日志'));
   await new Promise(r=>setTimeout(r,200));
   chk('日志Tab渲染', (await page.$('.mt-body'))!==null);
 
   // 规则Tab + 新增弹窗
-  await page.evaluate(()=>document.querySelectorAll('.mt-tab')[0].click());
+  await page.evaluate(i=>document.querySelectorAll('.mt-tab')[i].click(), await tabIdx('规则中心'));
   await new Promise(r=>setTimeout(r,200));
   await page.evaluate(()=>[...document.querySelectorAll('.btn')].find(b=>b.textContent.includes('新增规则')).click());
   await new Promise(r=>setTimeout(r,200));
-  chk('规则弹窗打开', await page.$('#mRuleJson')!==null);
-  const ph = await page.evaluate(()=>document.getElementById('mRuleJson').placeholder);
-  chk('弹窗展示结构化JSON示例', /when/.test(ph) && /then/.test(ph), ph);
+  chk('规则弹窗打开', await page.$('#mRuleNL')!==null);
+  const ph = await page.evaluate(()=>document.getElementById('mRuleNL').placeholder);
+  chk('弹窗为自然语言输入（非JSON）', /供应商/.test(ph) && /归为/.test(ph), ph);
+  chk('弹窗无 JSON 输入框', await page.$('#mRuleJson')===null);
 
   chk('全程无 JS 报错', errs.length===0, errs.slice(0,2).join(' | '));
   await browser.close();

@@ -3376,25 +3376,25 @@
        Company / Category / City 再压一档（分组行仍放得下），多出来的宽度都给说明；
        金额两列要容得下表头「PRPO Amount (RMB)」，否则表头被省略号截掉。 */
   var DT_COLS = [
-    { k: 'region',   t: 'Region',              w: '5.8%' },
-    /* 城市：dash_po.City_cn，区域的下级、公司的上级（五级树第二层） */
-    { k: 'city',     t: 'City',                w: '6.0%' },
-    { k: 'company',  t: 'Company',             w: '7.0%' },
-    { k: 'category', t: 'Category',            w: '6.3%' },
-    /* 子类别：dim_agg 聚合名，紧跟在类别之后 */
-    { k: 'sub',      t: 'Sub-Category',        w: '7.9%' },
-    { k: 'supplier', t: 'Supplier',            w: '10.4%' },
-    { k: 'method',   t: 'Method',               w: '10.4%' },
+    { k: 'region',   t: 'Region',              w: '5.2%' },
+    /* 城市：dash_po.City_cn，区域的下级、公司的上级（四级树第二层） */
+    { k: 'city',     t: 'City',                w: '5.4%' },
+    { k: 'company',  t: 'Company',             w: '6.4%' },
+    /* 业务类别1/2/3 + 部门类别：dim_fc_category 按 prpo单号 JOIN，普通显示列 */
+    { k: 'cat1',     t: 'Business Cat 1',      w: '8.5%' },
+    { k: 'cat2',     t: 'Business Cat 2',      w: '8.5%' },
+    { k: 'cat3',     t: 'Business Cat 3',      w: '8.5%' },
+    { k: 'deptcat',  t: 'Dept Category',       w: '8.0%' },
+    { k: 'supplier', t: 'Supplier',            w: '9.5%' },
+    { k: 'method',   t: 'Method',               w: '9.5%' },
     /* 豁免单一来源的理由 / 单一来源采购理由 不会同时出现，合并成一列 */
-    { k: 'reason',   t: 'Reason',               w: '8.4%' },
-    /* 财政年度：行级 dash_po.FY，跨财年日期范围时逐行显示自己的 FY */
-    { k: 'fy',       t: 'FY',                   w: '5.0%' },
-    /* 说明：一行显示 + 省略号（全文在悬停浮窗里），夹在财年与日期之间 */
-    { k: 'note',     t: 'Note',                w: '7.1%', long: 1 },
+    { k: 'reason',   t: 'Reason',               w: '7.5%' },
+    /* 说明：一行显示 + 省略号（全文在悬停浮窗里） */
+    { k: 'note',     t: 'Note',                w: '6.0%', long: 1 },
     /* 申请日期（ISO 文本）：只给搜索，不给取值勾选 */
-    { k: 'date',     t: 'Date',                w: '6.4%', qonly: 1 },
-    { k: 'amount',   t: 'PRPO Amount',         w: '11.0%', num: 1 },
-    { k: 'paid',     t: 'PO Paid',             w: '8.3%', num: 1 }
+    { k: 'date',     t: 'Date',                w: '5.8%', qonly: 1 },
+    { k: 'amount',   t: 'PRPO Amount',         w: '9.8%', num: 1 },
+    { k: 'paid',     t: 'PO Paid',             w: '7.9%', num: 1 }
   ];
   var DT_TEXT = DT_COLS.filter(function (c) { return !c.num; });
 
@@ -3501,7 +3501,7 @@
       if (rg.from) { dF.min = rg.from; dT.min = rg.from; }
       if (rg.to) { dF.max = rg.to; dT.max = rg.to; }
     }
-    var max = { amount: 0, paid: 0 }, reg = {}, cy = {}, co = {}, ca = {}, tree = [];
+    var max = { amount: 0, paid: 0 }, reg = {}, cy = {}, co = {}, tree = [];
     (d.rows || []).forEach(function (r) {
       ['amount', 'paid'].forEach(function (k) {
         if (r[k] > max[k]) max[k] = r[k];
@@ -3513,39 +3513,31 @@
     (d.companyTotals || []).forEach(function (r) {
       co[dtCoKey(r.region, r.company)] = r;
     });
-    (d.categoryTotals || []).forEach(function (r) {
-      ca[dtCaKey(r.region, r.company, r.category)] = r;
-    });
     if (!(d.regionTotals || []).length || !(d.cityTotals || []).length ||
-        !(d.companyTotals || []).length || !(d.categoryTotals || []).length) {
+        !(d.companyTotals || []).length) {
       (d.rows || []).forEach(function (r) {
         var rk = r.region || '', yk = dtCyKey(rk, r.city), ck = dtCoKey(rk, r.company);
         var g = reg[rk] || (reg[rk] = { region: rk, n: 0, amount: 0, paid: 0 });
         var y = cy[yk] || (cy[yk] = { region: rk, city: r.city || '', n: 0, amount: 0, paid: 0 });
         var h = co[ck] || (co[ck] = { region: rk, city: r.city || '',
                                      company: r.company || '', n: 0, amount: 0, paid: 0 });
-        var gk = dtCaKey(rk, r.company, r.category);
-        var q = ca[gk] || (ca[gk] = { region: rk, city: r.city || '', company: r.company || '',
-                                      category: r.category || '', n: 0, amount: 0, paid: 0 });
-        [g, y, h, q].forEach(function (o) {
+        [g, y, h].forEach(function (o) {
           o.n++; o.amount += r.amount || 0; o.paid += r.paid || 0;
         });
       });
     }
-    /* 建 区域 → 城市 → 公司 → 类目 四层树；各层按采购额降序（小计来自筛选全集），
+    /* 建 区域 → 城市 → 公司 → 明细 三层树；各层按采购额降序（小计来自筛选全集），
        明细行在组内保持后端排序。 */
     var rmap = {};
     (d.rows || []).forEach(function (r) {
-      var rk = r.region || '', yk = r.city || '', ck = r.company || '', gk = r.category || '';
+      var rk = r.region || '', yk = r.city || '', ck = r.company || '';
       var g = rmap[rk];
       if (!g) { g = rmap[rk] = { region: rk, cys: {}, order: [] }; }
       var y = g.cys[yk];
       if (!y) { y = g.cys[yk] = { city: yk, cos: {}, order: [] }; g.order.push(yk); }
       var h = y.cos[ck];
-      if (!h) { h = y.cos[ck] = { company: ck, cats: {}, order: [] }; y.order.push(ck); }
-      var q = h.cats[gk];
-      if (!q) { q = h.cats[gk] = { category: gk, rows: [] }; h.order.push(gk); }
-      q.rows.push(r);
+      if (!h) { h = y.cos[ck] = { company: ck, rows: [] }; y.order.push(ck); }
+      h.rows.push(r);
     });
     Object.keys(rmap).forEach(function (rk) { tree.push(rmap[rk]); });
     tree.sort(function (a, b) {
@@ -3561,25 +3553,16 @@
           var cx = co[dtCoKey(g.region, x)], cy2 = co[dtCoKey(g.region, y)];
           return (cy2 ? cy2.amount : 0) - (cx ? cx.amount : 0);
         });
-        g.cys[yn].order.forEach(function (cn) {
-          g.cys[yn].cos[cn].order.sort(function (x, y) {
-            var cx = ca[dtCaKey(g.region, cn, x)], cy3 = ca[dtCaKey(g.region, cn, y)];
-            return (cy3 ? cy3.amount : 0) - (cx ? cx.amount : 0);
-          });
-        });
       });
     });
-    /* 四层可展开键的全集：表头那枚「展开全部 / 收起全部」据此判断当前是否全开 */
-    var keys = { R: [], Y: [], C: [], G: [] };
+    /* 三层可展开键的全集：表头那枚「展开全部 / 收起全部」据此判断当前是否全开 */
+    var keys = { R: [], Y: [], C: [] };
     tree.forEach(function (g) {
       keys.R.push(g.region);
       g.order.forEach(function (yn) {
         keys.Y.push(dtCyKey(g.region, yn));
         g.cys[yn].order.forEach(function (cn) {
           keys.C.push(dtCoKey(g.region, cn));
-          g.cys[yn].cos[cn].order.forEach(function (gk) {
-            keys.G.push(dtCaKey(g.region, cn, gk));
-          });
         });
       });
     });
@@ -3597,7 +3580,7 @@
         '<td data-tip="' + esc(rk) + '"><button type="button" class="dt-toggle" data-toggle-region="' + esc(rk) +
         '" title="' + (rOpen ? 'Collapse' : 'Expand') + ' ' + esc(rk) + '">' +
         (rOpen ? '−' : '+') + '</button>' + esc(rk || '(blank)') + '</td>' +
-        '<td colspan="10" class="dt-gmeta">region subtotal · ' +
+        '<td colspan="11" class="dt-gmeta">region subtotal · ' +
         nf(rg.n, 0) + ' orders</td>' +
         numCell(rg.amount, 'amount') + numCell(rg.paid, 'paid') + '</tr>');
       if (!rOpen) return;
@@ -3608,7 +3591,7 @@
           '<td class="dt-tree">└</td><td data-tip="' + esc(ykName) + '"><button type="button" class="dt-toggle" data-toggle-city="' +
           esc(ykey) + '" title="' + (yOpen ? 'Collapse' : 'Expand') + ' ' + esc(ykName) + '">' +
           (yOpen ? '−' : '+') + '</button>' + esc(ykName || '(blank)') + '</td>' +
-          '<td colspan="9" class="dt-gmeta">city subtotal · ' +
+          '<td colspan="10" class="dt-gmeta">city subtotal · ' +
           nf(yg.n, 0) + ' orders</td>' +
           numCell(yg.amount, 'amount') + numCell(yg.paid, 'paid') + '</tr>');
         if (!yOpen) return;
@@ -3622,40 +3605,27 @@
             '<td data-tip="' + esc(ckName) + '"><button type="button" class="dt-toggle" data-toggle-company="' +
             esc(key) + '" title="' + (cOpen ? 'Collapse' : 'Expand') + ' ' + esc(ckName) + '">' +
             (cOpen ? '−' : '+') + '</button>' + esc(ckName || '(blank)') + '</td>' +
-            '<td colspan="8" class="dt-gmeta">company subtotal · ' +
+            '<td colspan="9" class="dt-gmeta">company subtotal · ' +
             nf(cg.n, 0) + ' orders</td>' +
             numCell(cg.amount, 'amount') + numCell(cg.paid, 'paid') + '</tr>');
           if (!cOpen) return;
           var ch = chCity.cos[ckName];
-          ch.order.forEach(function (gkName) {
-            var gkey = dtCaKey(rk, ckName, gkName);
-            var gg = ca[gkey] || { n: 0, amount: 0, paid: 0 };
-            var gOpen = !!S.detail.expG[gkey];
-            body.push('<tr class="dt-catgroup" data-region="' + esc(rk) + '" data-city="' + esc(ykName) +
-              '" data-company="' + esc(ckName) + '" data-category="' + esc(gkName) + '">' +
-              '<td class="dt-tree"></td><td class="dt-tree"></td><td class="dt-tree">└</td>' +
-              '<td data-tip="' + esc(gkName) + '"><button type="button" class="dt-toggle" data-toggle-category="' +
-              esc(gkey) + '" title="' + (gOpen ? 'Collapse' : 'Expand') + ' ' + esc(gkName) + '">' +
-              (gOpen ? '−' : '+') + '</button>' + esc(gkName || '(blank)') + '</td>' +
-              '<td colspan="7" class="dt-gmeta">category subtotal · ' +
-              nf(gg.n, 0) + ' orders</td>' +
-              numCell(gg.amount, 'amount') + numCell(gg.paid, 'paid') + '</tr>');
-            if (!gOpen) return;
-            ch.cats[gkName].rows.forEach(function (r) {
-              body.push('<tr class="dt-child">' + DT_COLS.map(function (c, i) {
-                var v = r[c.k];
-                if (c.num) return numCell(v, c.k);
-                if (i === 0) return '<td class="dt-tree"></td>';
-                var tip = v == null ? '' : String(v);
-                /* 文本列把原值放进 data-tip，悬停时由浮窗给全文（说明保留换行、
-                   供应商给中英文全称，宽度不够时不再靠浏览器原生 title） */
-                if (c.long) {
-                  return '<td class="dt-note" data-tip="' + esc(tip) + '">' + esc(v || '—') + '</td>';
-                }
-                var disp = c.k === 'supplier' ? supEn(v) : (v || '—');
-                return '<td data-tip="' + esc(tip) + '">' + esc(disp) + '</td>';
-              }).join('') + '</tr>');
-            });
+          /* 公司展开后直接是明细（业务类别/部门类别为普通列，不再分组） */
+          ch.rows.forEach(function (r) {
+            body.push('<tr class="dt-child">' + DT_COLS.map(function (c, i) {
+              var v = r[c.k];
+              if (c.num) return numCell(v, c.k);
+              if (i === 0) return '<td class="dt-tree"></td>';
+              if (i === 1) return '<td class="dt-tree">└</td>';
+              var tip = v == null ? '' : String(v);
+              /* 文本列把原值放进 data-tip，悬停时由浮窗给全文（说明保留换行、
+                 供应商给中英文全称，宽度不够时不再靠浏览器原生 title） */
+              if (c.long) {
+                return '<td class="dt-note" data-tip="' + esc(tip) + '">' + esc(v || '—') + '</td>';
+              }
+              var disp = c.k === 'supplier' ? supEn(v) : (v || '—');
+              return '<td data-tip="' + esc(tip) + '">' + esc(disp) + '</td>';
+            }).join('') + '</tr>');
           });
         });
       });
@@ -3772,21 +3742,22 @@
     delete d.q[key]; delete d.f[key]; delete d.min[key]; delete d.max[key];
     d.page = 1; closeDtPop(); renderDtHead(); renderChips(); loadDetail();
   }
-  /** 明细树「全展开 / 全收起」：四层键的全集来自 renderDetail 落下的 S.detail.keys */
-  /* 全展开只展到「类目」这一层：区域 + 城市 + 公司 + 类目 = 几百行，瞬间完成。
-     再往下一层是全量明细（FY2627 有 5,892 行 × 12 列），一次性铺进 DOM 会卡死
-     主线程，所以明细行由各类目自己的 + 按需展开。 */
+  /** 明细树「全展开 / 全收起」：三层键的全集来自 renderDetail 落下的 S.detail.keys */
+  /* 全展开只展到「公司」这一层：区域 + 城市 + 公司 = 几百行，瞬间完成。
+     再往下一层是全量明细（FY2627 有 5,892 行 × 14 列），一次性铺进 DOM 会卡死
+     主线程，所以明细行由各公司自己的 + 按需展开。 */
   function dtSetAll(open) {
-    var k = S.detail.keys || { R: [], Y: [], C: [], G: [] };
-    S.detail.expR = {}; S.detail.expY = {}; S.detail.expC = {}; S.detail.expG = {};
+    var k = S.detail.keys || { R: [], Y: [], C: [] };
+    S.detail.expR = {}; S.detail.expY = {}; S.detail.expC = {};
     if (open) {
       k.R.forEach(function (v) { S.detail.expR[v] = true; });
       k.Y.forEach(function (v) { S.detail.expY[v] = true; });
-      k.C.forEach(function (v) { S.detail.expC[v] = true; });
+      /* 不展开公司：展开公司 = 直接铺全量明细（6200 行），会卡死主线程。
+         全展开只到公司层标题，明细由各公司自己的 + 按需展开。 */
     }
     if (S.detail.data) renderDetail(S.detail.data);
     saveView();
-    if (open) toast('Expanded to category level · click a category + to see its rows');
+    if (open) toast('Expanded to company headers · click a company + to see its rows');
   }
   function bindDetail() {
     var tbl = $('#dtTbl'), pop = $('#dtPop');
@@ -3827,14 +3798,6 @@
       if (c) {
         var key = c.dataset.toggleCompany;
         S.detail.expC[key] = !S.detail.expC[key];
-        if (S.detail.data) renderDetail(S.detail.data);
-        saveView();
-        return;
-      }
-      var g = e.target.closest('[data-toggle-category]');
-      if (g) {
-        var gkey = g.dataset.toggleCategory;
-        S.detail.expG[gkey] = !S.detail.expG[gkey];
         if (S.detail.data) renderDetail(S.detail.data);
         saveView();
         return;

@@ -457,3 +457,10 @@
 - **两个入口**：管理台顶栏 `#btnRebuildDash`（导出看板左侧）、看板顶栏 `#btnRebuild`（Export View 左侧），都先 confirm「只覆盖 dash_*、不改事实表」，按钮变「重建中…」，成功后 toast 行数；看板端继续 `loadOptions()` + `loadAll()`。离线快照由 `board_export.SNAP_CSS` 的 `#btnRebuild{display:none!important}` 隐藏（file:// 没有后端）。
 - **舍入坑**：`snapshot_check` 一条 KPI 差 0.01（在线 3.17 / 离线 3.18）。根因 `_median_days` 用 Python `round()` 银行家舍入，离线 `snapshot.js` 的 `num()` 用 `Math.round(x*100)/100`。改为 `Decimal(str(v)).quantize(Decimal("0.01"), ROUND_HALF_UP)`，与离线一致。
 - **测试**：新增 `tests/dash_rebuild_ui_check.js` 8/0（两个入口按钮可见/不溢出/重建成功/按钮恢复/无 JS 错）；snapshot 77/0、board 339、page_tabs 28、import_batch_ui 12、test_import_batch 29、test_import_incremental 45 全绿。重导单文件 12.61 MB（隐藏重建按钮）。
+
+## 35 Detail 换成 FC 业务类别/部门类别（12-01）
+- **用户要求**：把业务类别1~3 + 部门类别加入 Detail 表，去掉 FY / Category / Sub-Category。
+- **后端** `board_api.py`：`DETAIL_TEXT/EXPR` 去 fy/category/sub，加 cat1/cat2/cat3/deptcat（`fc."业务类别1/2/3"/"部门类别"`）；`DETAIL_BASE` 加 `LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No."`（46321/46321 命中、prpo单号唯一不放大行数）；删第四级 categoryTotals 查询及 columns/返回里的 categoryTotals。全局筛选的 SUB_EXPR/FILTER_EXPR.sub 保留（图表还要用）。
+- **前端** `board.js`：DT_COLS 14 列（region/city/company/cat1/cat2/cat3/deptcat/supplier/method/reason/note/date/amount/paid），列宽重分配；树从五级降为四级（区域→城市→公司→明细），删 dt-catgroup 渲染+toggle-category+keys.G；group/city/company 的 colspan 11/10/9；明细行 i=1 给 └。`dtSetAll` 只展 region+city（展开公司=铺 6200 行明细会卡死，实测从 1667ms 降到 <600ms）。
+- **离线**：`board_export.py` ROW_COLS 末尾加 cat1/cat2/cat3/deptcat、ROW_SQL 加 fc JOIN 与列、build_rows 解包+填值（其它视图仍用 fy/category/sub，故不删旧列）；`snapshot.js` DETAIL_KEYS/field/out 同步，删 gmap/categoryTotals。临时导出 13.06MB（未覆盖 exports/ 正式文件）。
+- **测试**：`detail_table_check` 重写为 14 列/新列取值筛选/四级树/展开公司直接出明细/Expand all 到公司层，**56/0**；`snapshot_check` 同步离线断言 **77/0**；board 339/0、page_tabs 28/0、ui_focus 41/0、visual_tools 31/0。坑：取值接口对空类别返回 `""`，测试比对时 opts 要 filter(Boolean)；表头 "Business Cat 2/3"、"PRPO Amount (RMB)" 在 1600px 会被省略号截断，列宽需 ≥8.5%/9.8%。未提交/推送；未重导离线版（仅临时导出验证）。

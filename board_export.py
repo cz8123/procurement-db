@@ -41,6 +41,8 @@ ROW_COLS = [
     # 明细表「Single Source Reason」列：豁免理由 / 单一来源理由合并（两者互斥），
     # 已按 dim_agg 映射成聚合名，离线表格与在线逐字一致
     "reason",
+    # Detail 表格新增的业务类别1/2/3 + 部门类别（dim_fc_category 按 prpo单号 1:1 JOIN）
+    "cat1", "cat2", "cat3", "deptcat",
 ]
 # 这几列是数值，其余做字典编码
 NUM_COLS = {"amount", "days", "poPaid", "month"}
@@ -59,8 +61,10 @@ SELECT dash_po."No.",dash_po."Date",dash_po."FY",dash_po."Company_cn",dash_po."R
        dash_po."Exception Reason",
        (SELECT "单一来源采购理由" FROM fct_prpo f WHERE f."表单编号"=dash_po."No."),
        COALESCE(mx."豁免单一来源的理由", f."豁免单一来源的理由",
-                ms."单一来源采购理由", f."单一来源采购理由")
+                ms."单一来源采购理由", f."单一来源采购理由"),
+       fc."业务类别1", fc."业务类别2", fc."业务类别3", fc."部门类别"
 FROM dash_po
+LEFT JOIN dim_fc_category fc ON fc."prpo单号" = dash_po."No."
 LEFT JOIN fct_prpo f ON f."表单编号" = dash_po."No."
 LEFT JOIN dim_agg_豁免单一来源的理由 mx ON mx."原始值" = f."豁免单一来源的理由"
 LEFT JOIN dim_agg_单一来源采购理由 ms ON ms."原始值" = f."单一来源采购理由"
@@ -89,14 +93,15 @@ def build_rows(con):
     for row in con.execute(ROW_SQL):
         (no, date, fy, company, region, city, brand, dept, category, sub,
          expense, method, note, supplier, amount, days, budget, level, po_paid,
-         exc, ssr, reason) = row
+         exc, ssr, reason, cat1, cat2, cat3, deptcat) = row
         note = (note or "").strip()
         if sub:
             sub = submap.get(sub, sub)
         vals = [no, date, fy, company, region, city, brand, dept, category, sub,
                 expense, method, note[:NOTE_LIMIT] or None,
                 supplier, amount, days, budget, level, po_paid,
-                cal.get(date), exc, ssr, reason]
+                cal.get(date), exc, ssr, reason,
+                cat1 or "", cat2 or "", cat3 or "", deptcat or ""]
         data.append(vals)
 
     # 字典编码：字符串列去重后存索引，体积约为裸 JSON 的 1/4

@@ -332,8 +332,6 @@ async function waitFor(pg, fn, timeout, label) {
     await page.evaluate(() => document.querySelector('#dtTbl tr.dt-city .dt-toggle').click());
     await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-company').length > 0, 8000, 'offline company');
     await page.evaluate(() => document.querySelector('#dtTbl tr.dt-company .dt-toggle').click());
-    await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-catgroup').length > 0, 8000, 'offline cat');
-    await page.evaluate(() => document.querySelector('#dtTbl tr.dt-catgroup .dt-toggle').click());
     await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-child').length > 0, 8000, 'offline child');
     const noteOff = await page.evaluate(() => {
       const td = document.querySelector('#dtTbl tr.dt-child td.dt-note');
@@ -341,12 +339,13 @@ async function waitFor(pg, fn, timeout, label) {
                     ellipsis: getComputedStyle(td).textOverflow,
                     hasTipBox: !!document.querySelector('#dtTip') } : null;
     });
-    chk('离线 Detail 13 列，表头短名 Method / Reason / FY',
-      dtOff.length === 13 && dtOff[1].indexOf('City') === 0 &&
-      dtOff[4].indexOf('Sub-Category') === 0 &&
-      dtOff[6].indexOf('Method') === 0 && dtOff[7].indexOf('Reason') === 0 &&
-      dtOff[8].indexOf('FY') === 0 &&
-      dtOff[9].indexOf('Note') === 0 && dtOff[10].indexOf('Date') === 0, dtOff);
+    chk('离线 Detail 14 列：业务类别1/2/3 + 部门类别取代 FY/Category/Sub',
+      dtOff.length === 14 && dtOff[1].indexOf('City') === 0 &&
+      dtOff[3].indexOf('Business Cat 1') === 0 && dtOff[4].indexOf('Business Cat 2') === 0 &&
+      dtOff[5].indexOf('Business Cat 3') === 0 && dtOff[6].indexOf('Dept Category') === 0 &&
+      dtOff[7].indexOf('Supplier') === 0 && dtOff[8].indexOf('Method') === 0 &&
+      dtOff[9].indexOf('Reason') === 0 && dtOff[10].indexOf('Note') === 0 &&
+      dtOff[11].indexOf('Date') === 0, dtOff);
     chk('离线说明也是单行 + 省略号 + data-tip（悬停浮窗同构）',
       !!noteOff && noteOff.ellipsis === 'ellipsis' && noteOff.hasTipBox &&
       noteOff.text.length > 0 && noteOff.tip.length > 0, noteOff);
@@ -356,15 +355,15 @@ async function waitFor(pg, fn, timeout, label) {
       const child = document.querySelector('#dtTbl tr.dt-child');
       const cc = child ? [...child.children].map(t => t.textContent.trim()) : [];
       return { city: cells.slice(0, 3), child: cc.slice(0, 5),
-               ok: !!cells[1] && cells[1] !== '—' && !!cc[1] && cc[1] === cells[1].replace(/^[+−]\s*/, '') };
+               ok: !!cells[1] && /subtotal/.test(cells[2] || '') && cc.length === 14 };
     });
-    chk('离线 City：城市分组行与明细行城市一致（第 2 格）', offCity.ok, offCity);
-    const offFy = await page.evaluate(() => {
+    chk('离线 City：城市分组行带小计、明细行 14 列', offCity.ok, offCity);
+    const offCat = await page.evaluate(() => {
       const tr = document.querySelector('#dtTbl tr.dt-child');
-      const cell = tr ? tr.children[8] : null;
+      const cell = tr ? tr.children[3] : null;
       return { v: cell ? cell.textContent.trim() : '', n: document.querySelectorAll('#dtTbl tr.dt-child').length };
     });
-    chk('离线明细行 Fiscal Year 列有 FY 值（第 9 格）', /^FY\d{4}$/.test(offFy.v), offFy);
+    chk('离线明细行业务类别1 列有值（第 4 格）', offCat.v.length > 0, offCat);
 
     console.log('=== 5c. 离线：理由收在 Method 下拉的第二段（同 Region→Company） ===');
     await page.click('.pg-tab[data-page=overview]');

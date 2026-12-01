@@ -69,7 +69,7 @@ TABLE_LABELS = {
     "dim_exception_reason": ("豁免理由", "单一来源 / 豁免理由字典"),
     "dim_expense_type": ("支出类型", "支出类型（CAPEX / OPEX 等）"),
     "dim_supplier_alias": ("供应商别名", "供应商名称变体 → 规范名（空格/大小写/标点归并）"),
-    "dim_fc_category": ("业务分类(FC)", "PRPO 全量单号 → 按部门/产品类别1/产品类别2（清洁版14378标「原始」+ 供应商/说明推断其余带匹配度%）+ PRPO 部门/说明/供应商/提交日期"),
+    "dim_fc_category": ("业务分类(FC)", "PRPO 全量单号 → 部门类别/业务类别1/2/3（清洁版14378标「原始」+ 供应商/说明推断其余带匹配度）+ PRPO 部门/说明/供应商/提交日期"),
     # 事实 / 交易表
     "fct_supplier": ("供应商列表", "供应商准入 / 资格提交记录（事实表）"),
     "fct_preapproval": ("集采前置审批", "集采项目前置审批单"),
@@ -750,8 +750,21 @@ def api_maint_stats():
         st = maint_engine.rule_stats(con)
         st["samples_total"] = con.execute("SELECT COUNT(*) FROM maint_sample").fetchone()[0]
         st["rules_total"] = con.execute("SELECT COUNT(*) FROM maint_rule").fetchone()[0]
-        st["boards"] = [{"key": k, "label": maint_engine.BOARD_LABELS[k]}
-                        for k in maint_engine.BOARDS]
+        cats = maint_engine.categories_of(con)
+        st["boards"] = [{"key": k, "label": k} for k in cats]
+        def _sample_count(c):
+            n = str(c).replace("业务类别", "")
+            if n == "1":
+                return con.execute("SELECT COUNT(*) FROM maint_sample WHERE TRIM(COALESCE(cat1,''))<>''").fetchone()[0]
+            if n == "2":
+                return con.execute("SELECT COUNT(*) FROM maint_sample WHERE TRIM(COALESCE(cat2,''))<>''").fetchone()[0]
+            return con.execute("SELECT COUNT(*) FROM maint_sample WHERE cats_json LIKE ?",
+                               ('%"' + c + '":"%',)).fetchone()[0]
+        st["categories"] = [{
+            "name": c,
+            "rules": sum(1 for r in st["rules"] if r.get("board") == c and r.get("enabled")),
+            "samples": _sample_count(c),
+        } for c in cats]
         return jsonify({"ok": True, **st})
     finally:
         con.close()
@@ -770,11 +783,11 @@ def api_maint_rule_save():
     ok, err = maint_engine.validate_rule(rule or {})
     if not ok:
         return jsonify({"ok": False, "error": err}), 400
-    board = (body.get("board") or "category").strip()
-    if board not in maint_engine.BOARDS:
-        return jsonify({"ok": False, "error": "未知板块"}), 400
+    board = (body.get("board") or "业务类别1").strip()
     con = maint_engine.con_open()
     try:
+        if board not in maint_engine.categories_of(con):
+            return jsonify({"ok": False, "error": "未知板块"}), 400
         now = maint_engine._now()
         rj = json.dumps(rule, ensure_ascii=False)
         name = (body.get("name") or rule.get("when", {}).get("value", "规则")).strip()
@@ -828,7 +841,7 @@ def api_maint_adjust():
     c1 = (body.get("cat1") or "").strip()
     c2 = (body.get("cat2") or "").strip()
     if not ref or not c1:
-        return jsonify({"ok": False, "error": "单号与产品类别1必填"}), 400
+        return jsonify({"ok": False, "error": "单号与业务类别1必填"}), 400
     con = maint_engine.con_open()
     try:
         ok, msg = maint_engine.save_sample(con, ref, c1, c2, source="manual")
@@ -860,6 +873,45 @@ def api_maint_seed():
         n = maint_engine.seed_samples(con, force=bool(request.args.get("force")))
         return jsonify({"ok": True, "seeded": n,
                         "total": con.execute("SELECT COUNT(*) FROM maint_sample").fetchone()[0]})
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/rules/<int:rid>/matches")
+def api_maint_rule_matches(rid):
+    """列出一条规则实际匹配到的供应商写法（去重 + 行数 + 当前类别）。"""
+    con = maint_engine.con_open()
+    try:
+        return jsonify(maint_engine.rule_matches(con, rid))
+    finally:
+        con.close()
+
+
+@app.route("/api/maint/compile", methods=["POST"])
+def api_maint_compile():
+    """自然语言规则 → 结构化 JSON（预览/编译，不落库）。"""
+    body = request.get_json(force=True, silent=True) or {}
+    text = (body.get("text") or "").strip()
+    board = (body.get("board") or "").strip()
+    if not text:
+        return jsonify({"ok": False, "error": "请输入自然语言规则"})
+    rule, err = maint_engine.compile_nl_rule(text, board=board or None)
+    if err:
+        return jsonify({"ok": False, "error": err})
+    return jsonify({"ok": True, "rule": rule,
+                    "desc": maint_engine.describe_rule(rule)})
+
+
+@app.route("/api/maint/add-category", methods=["POST"])
+def api_maint_add_category():
+    """新增业务类别：在 dim_fc_category 加 业务类别N + 匹配度N 两列。"""
+    con = get_con()
+    try:
+        name = maint_engine.add_category(con)
+        return jsonify({"ok": True, "name": name,
+                        "categories": maint_engine.categories_of(con)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
     finally:
         con.close()
 
@@ -1350,8 +1402,21 @@ def api_col_values(table):
             return jsonify({"error": "未知字段"}), 400
         qc = db.qid(col)
         tn = db.qid(table)
-        where = f"{qc} IS NOT NULL AND {qc} != ''"
-        params = []
+        all_cols = [r["name"] for r in info]
+        coltype = {r["name"]: r["type"] for r in info}
+        # 级联筛选（Excel 式）：取值只统计「其它列筛选后仍可见」的行。
+        # 排除本列自身的筛选，否则选过一次后就无法改选其它值。
+        try:
+            filters = json.loads(request.args.get("filters") or "[]")
+        except Exception:
+            filters = []
+        search = (request.args.get("search") or "").strip()
+        other_filters = [f for f in (filters or []) if f.get("col") != col]
+        base_where, base_params = _build_where(all_cols, coltype, search, other_filters)
+        # _build_where 返回带 " WHERE " 前缀；这里作为附加条件要转成 " AND "
+        base_sql = base_where.replace(" WHERE ", " AND ", 1) if base_where else ""
+        where = f"{qc} IS NOT NULL AND {qc} != ''" + base_sql
+        params = list(base_params)
         if q:
             where += f" AND {qc} LIKE ? ESCAPE '\\'"
             params.append(f"%{_like_esc(q)}%")
@@ -1362,10 +1427,10 @@ def api_col_values(table):
         truncated = len(rows) > limit
         rows = rows[:limit]
         distinct = con.execute(
-            f"SELECT COUNT(DISTINCT {qc}) FROM {tn} "
-            f"WHERE {qc} IS NOT NULL AND {qc} != ''").fetchone()[0] or 0
+            f"SELECT COUNT(DISTINCT {qc}) FROM {tn} WHERE {where}", params).fetchone()[0] or 0
         empty = con.execute(
-            f"SELECT COUNT(*) FROM {tn} WHERE {qc} IS NULL OR {qc} = ''").fetchone()[0] or 0
+            f"SELECT COUNT(*) FROM {tn} WHERE ({qc} IS NULL OR {qc} = '')"
+            + base_sql, base_params).fetchone()[0] or 0
         return jsonify({"col": col, "values": [{"v": r["v"], "n": r["n"]} for r in rows],
                         "distinct": distinct, "empty": empty,
                         "limit": limit, "truncated": truncated,
@@ -1510,18 +1575,27 @@ def api_update(table, pk):
     except sqlite3.Error as e:
         con.close()
         return jsonify({"ok": False, "error": str(e)}), 400
-    # 业务分类表手动改类别 → 自动补进训练样本（并标记「人工」），保证数据表页直接编辑也参与训练
+    # 业务分类表手动改任一业务类别N → 该类别匹配度设100%、该行加入训练集
     auto_note = None
-    if table == "dim_fc_category" and ("产品类别1" in keys or "产品类别2" in keys):
+    if table == "dim_fc_category" and any(
+            str(k).startswith("业务类别") and str(k)[len("业务类别"):].isdigit() for k in keys):
         try:
+            fcols = [r["name"] for r in con.execute('PRAGMA table_info(dim_fc_category)').fetchall()]
+            catcols = [c for c in fcols if str(c).startswith("业务类别")
+                       and str(c)[len("业务类别"):].isdigit()]
             row = con.execute(
-                'SELECT "prpo单号","产品类别1","产品类别2" FROM dim_fc_category WHERE "id"=?',
-                (pk,)).fetchone()
-            if row and row["产品类别1"] and row["产品类别1"].strip():
-                ok, msg = maint_engine.save_sample(
-                    con, row["prpo单号"], row["产品类别1"].strip(),
-                    (row["产品类别2"] or "").strip(), source="manual")
-                auto_note = msg if ok else ("未入训练样本：" + msg)
+                'SELECT "prpo单号",%s FROM dim_fc_category WHERE "id"=?'
+                % ",".join('"%s"' % c for c in catcols), (pk,)).fetchone()
+            if row:
+                cats = {c: (row[c] or "").strip() for c in catcols}
+                cat1 = cats.get("业务类别1", "")
+                cat2 = cats.get("业务类别2", "")
+                if any(str(cats.get(k, "")) for k in catcols):
+                    ok, msg = maint_engine.save_sample(
+                        con, row["prpo单号"], cat1, cat2, source="manual", cats=cats)
+                    auto_note = msg if ok else ("未入训练样本：" + msg)
+                else:
+                    auto_note = "业务类别全空，未入训练集"
         except Exception as e:
             auto_note = "训练样本写入跳过：" + str(e)
     con.close()

@@ -3,7 +3,7 @@
  *   NODE_PATH="<puppeteer-core 所在 node_modules>" node tests/detail_table_check.js
  *
  * 盯住：8 列（含 PRPO 说明）与每列排序/搜索/筛选、合计与筛选全集一致、数值列区间、
- *       三级树（区域→公司→明细）默认全折叠、无分页、币种换算、切页后全局筛选仍能刷新表格。
+ *       区域→城市→公司→明细 默认全折叠、无分页、币种换算、切页后全局筛选仍能刷新表格。
  *       期望值一律从 API 现场取。
  */
 const puppeteer = require('puppeteer-core');
@@ -55,10 +55,11 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       width: Math.round(th.getBoundingClientRect().width)
     })));
     console.log('    ' + JSON.stringify(head.map(h => [h.text, h.width])));
-    chk('十三列且表头用短名（Method / Reason / FY，避免过长被省略号截断）',
-      head.length === 13 &&
-      ['Region', 'City', 'Company', 'Category', 'Sub-Category', 'Supplier', 'Method',
-       'Reason', 'FY', 'Note', 'Date', 'PRPO Amount (RMB)', 'PO Paid (RMB)']
+    chk('十四列：业务类别1/2/3 + 部门类别取代 FY/Category/Sub-Category',
+      head.length === 14 &&
+      ['Region', 'City', 'Company', 'Business Cat 1', 'Business Cat 2', 'Business Cat 3',
+       'Dept Category', 'Supplier', 'Method', 'Reason', 'Note', 'Date',
+       'PRPO Amount (RMB)', 'PO Paid (RMB)']
         .every((t, i) => head[i].text.indexOf(t) === 0), head);
     /* 日期列：ISO 文本（此刻表格默认全折叠，直接查 API 更干净） */
     const dCol = await page.evaluate(async () => {
@@ -82,30 +83,40 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     chk('City 列有值、公司→城市 1:1、companyTotals 带城市、cityTotals 齐全、columns 顺序',
       cityApi.n > 5 && cityApi.blank === 0 && cityApi.coCity &&
       cityApi.columns === 1 && cityApi.cityTotals > 5, cityApi);
-    /* Fiscal Year 列：行级 dash_po.FY，可按财年取值筛选（跨财年日期范围时逐行显示） */
-    const fyApi = await page.evaluate(async () => {
+    /* 业务类别1/2/3 + 部门类别：来自 dim_fc_category，可按取值筛选 */
+    const catApi = await page.evaluate(async () => {
       const j = await (await fetch('/api/board/detail?sort=amount&dir=desc')).json();
-      const vs = await (await fetch('/api/board/detail/values?col=fy')).json();
-      return { vals: [...new Set(j.rows.map(r => r.fy))].sort(),
-               blank: j.rows.filter(r => !r.fy).length,
-               opts: vs.map(v => v.v).sort(),
-               colIdx: j.columns.indexOf('fy') };
+      const keys = ['cat1', 'cat2', 'cat3', 'deptcat'];
+      const out = {};
+      for (const k of keys) {
+        const vs = await (await fetch('/api/board/detail/values?col=' + k)).json();
+        out[k] = {
+          nonempty: j.rows.filter(r => !!r[k]).length,
+          vals: [...new Set(j.rows.map(r => r[k] || ''))].filter(Boolean).sort(),
+          opts: (Array.isArray(vs) ? vs : []).map(v => v.v).filter(Boolean).sort(),
+          colIdx: j.columns.indexOf(k)
+        };
+      }
+      out.noOld = ['fy', 'category', 'sub'].every(k => j.columns.indexOf(k) < 0);
+      return out;
     });
-    chk('Fiscal Year 列有 FY 值、可取值筛选、columns 位置在 reason 之后',
-      fyApi.vals.length > 0 && fyApi.blank === 0 &&
-      fyApi.vals.every(v => /^FY\d{4}$/.test(v)) &&
-      JSON.stringify(fyApi.vals) === JSON.stringify(fyApi.opts) &&
-      fyApi.colIdx === 8, fyApi);
+    chk('业务类别1/2/3 + 部门类别有值、可取值筛选，旧列 FY/Category/Sub 已移除',
+      catApi.noOld &&
+      catApi.cat1.nonempty > 0 && catApi.cat2.nonempty > 0 &&
+      catApi.cat3.nonempty > 0 && catApi.deptcat.nonempty > 0 &&
+      ['cat1', 'cat2', 'cat3', 'deptcat'].every((k, i) =>
+        catApi[k].colIdx === 3 + i &&
+        JSON.stringify(catApi[k].vals) === JSON.stringify(catApi[k].opts)), catApi);
     /* 表头短名后 1600 视口下全部完整显示，不再出现省略号截断 */
     const clipped = await page.evaluate(() =>
       [...document.querySelectorAll('#dtTbl thead .dt-sort')]
         .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent.trim()));
-    chk('13 个表头在 1600 视口下全部完整（无省略号截断）', clipped.length === 0, clipped);
+    chk('14 个表头在 1600 视口下全部完整（无省略号截断）', clipped.length === 0, clipped);
     chk('每个表头都有排序与筛选入口', head.every(h => h.sort && h.funnel), head);
     /* 11-26：筛选入口从一枚淡到看不见的 ▾ 字形换成 18px 描边方块 + 矢量漏斗 */
     chk('筛选入口是 18px 描边按钮 + 矢量漏斗图标', await page.evaluate(() => {
       const a = [...document.querySelectorAll('#dtTbl thead .dt-funnel')];
-      return a.length === 13 && a.every(b => {
+      return a.length === 14 && a.every(b => {
         const r = b.getBoundingClientRect();
         return !!b.querySelector('svg') && Math.round(r.width) === 18 &&
           Math.round(r.height) === 18 && b.textContent.trim() === '';
@@ -119,11 +130,11 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     console.log('    ' + JSON.stringify(shown) + ' api total=' + base.total);
     chk('行数与 API 一致', metaNum(shown.meta) === base.total, shown);
     chk('合计 = 筛选全集（不是当前页）',
-      Math.abs(num(shown.footCells[11]) - base.sums.amount) < 0.05 &&
-      Math.abs(num(shown.footCells[12]) - base.sums.paid) < 0.05,
+      Math.abs(num(shown.footCells[12]) - base.sums.amount) < 0.05 &&
+      Math.abs(num(shown.footCells[13]) - base.sums.paid) < 0.05,
       { foot: shown.footCells, sums: base.sums });
 
-    console.log('=== 1b. 五级树默认全折叠 ===');
+    console.log('=== 1b. 四级树默认全折叠 ===');
     const grp = await page.evaluate(() => ({
       regions: document.querySelectorAll('#dtTbl tbody tr.dt-group').length,
       cities: document.querySelectorAll('#dtTbl tbody tr.dt-city').length,
@@ -187,41 +198,23 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     const coKey = await page.evaluate(() => document.querySelector('#dtTbl tr.dt-company .dt-toggle').dataset.toggleCompany);
     const coRow = base.companyTotals.find(r => (r.region || '') + '\u0001' + (r.company || '') === coKey);
     await page.click('#dtTbl tr.dt-company .dt-toggle');
-    await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length > 0,
+    await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-child').length > 0,
       8000, 'expand company');
     const lvl3 = await page.evaluate(() => ({
       glyph: document.querySelector('#dtTbl tr.dt-company .dt-toggle').textContent.trim(),
       cats: document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length,
-      children: document.querySelectorAll('#dtTbl tbody tr.dt-child').length
-    }));
-    console.log('    ' + JSON.stringify(lvl3));
-    chk('展开公司后出现类目行（类目仍折叠、无明细行）',
-      lvl3.glyph === '−' && lvl3.cats > 0 && lvl3.cats <= coRow.n && lvl3.children === 0, lvl3);
-
-    /* 第四层：展开一个类目 → 明细行（条数等于该 region×company×category 的单数） */
-    const caKey = await page.evaluate(() =>
-      document.querySelector('#dtTbl tr.dt-catgroup .dt-toggle').dataset.toggleCategory);
-    const caRow = (base.categoryTotals || []).find(r =>
-      (r.region || '') + '\u0001' + (r.company || '') + '\u0001' + (r.category || '') === caKey);
-    await page.click('#dtTbl tr.dt-catgroup .dt-toggle');
-    await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-child').length > 0,
-      8000, 'expand category');
-    const lvl4 = await page.evaluate(() => ({
-      glyph: document.querySelector('#dtTbl tr.dt-catgroup .dt-toggle').textContent.trim(),
       children: document.querySelectorAll('#dtTbl tbody tr.dt-child').length,
-      sub: document.querySelector('#dtTbl tr.dt-child td:nth-child(5)').textContent.trim()
+      tdCount: document.querySelector('#dtTbl tr.dt-child').querySelectorAll('td').length,
+      cat1: document.querySelector('#dtTbl tr.dt-child td:nth-child(4)').textContent.trim()
     }));
-    console.log('    ' + JSON.stringify(lvl4) + ' expect children=' + (caRow && caRow.n));
-    chk('展开类目后出现明细行且条数一致（第 5 列是子类别）', lvl4.glyph === '−' &&
-      lvl4.children === (caRow ? caRow.n : -1) && lvl4.sub.length > 0, lvl4);
-    await page.click('#dtTbl tr.dt-catgroup .dt-toggle');
-    await sleep(200);
-    chk('再点类目 + 收起明细', await page.evaluate(() =>
-      document.querySelectorAll('#dtTbl tbody tr.dt-child').length === 0));
+    console.log('    ' + JSON.stringify(lvl3) + ' expect children=' + (coRow && coRow.n));
+    chk('展开公司直接出明细行（无类目层），条数=公司单数，明细 14 列',
+      lvl3.glyph === '−' && lvl3.cats === 0 &&
+      lvl3.children === (coRow ? coRow.n : -1) && lvl3.tdCount === 14 && lvl3.cat1.length > 0, lvl3);
     await page.click('#dtTbl tr.dt-company .dt-toggle');
     await sleep(200);
-    chk('再点公司 + 收起类目行', await page.evaluate(() =>
-      document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length === 0));
+    chk('再点公司 + 收起明细行', await page.evaluate(() =>
+      document.querySelectorAll('#dtTbl tbody tr.dt-child').length === 0));
     await page.click('#dtTbl tr.dt-city .dt-toggle');
     await sleep(200);
     chk('再点城市 + 收起公司行', await page.evaluate(() =>
@@ -245,7 +238,7 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     chk('表格上方有 Expand all / Collapse all 两个按钮（在滚动容器外，不被吸顶表头盖住）',
       !!xb && xb.btns.join('|') === 'Expand all|Collapse all' && xb.aboveTable && !xb.inScrollBox, xb);
     await page.evaluate(() => document.querySelectorAll('#dtXbar .xbtn')[0].click());
-    await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length > 0,
+    await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-company').length > 0,
       10000, 'expand all');
     const allOn = await page.evaluate(() => ({
       regions: document.querySelectorAll('#dtTbl tbody tr.dt-group').length,
@@ -257,13 +250,13 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       plus: [...document.querySelectorAll('#dtTbl .dt-toggle')].filter(b => b.textContent.trim() === '+').length
     }));
     console.log('    ' + JSON.stringify(allOn));
-    /* 11-26 修：一次性铺 5,892 行明细会卡死主线程，Expand all 只到类目层 */
-    chk('Expand all 展开到类目层（区域/城市/公司/类目全开，明细行不展开）',
-      allOn.cities > 0 && allOn.companies > 0 && allOn.cats > 0 && allOn.children === 0 &&
-      allOn.rows === allOn.regions + allOn.cities + allOn.companies + allOn.cats &&
+    /* 一次性铺 6,200 行明细会卡死主线程，Expand all 只展到公司层 */
+    chk('Expand all 展开到公司层（区域/城市/公司全开，明细行不展开）',
+      allOn.cities > 0 && allOn.companies > 0 && allOn.cats === 0 && allOn.children === 0 &&
+      allOn.rows === allOn.regions + allOn.cities + allOn.companies &&
       allOn.rows < 800 &&
-      /* 只剩类目行的 +（明细未展开），区域/城市/公司层已经没有 + 了 */
-      allOn.plus === allOn.cats, allOn);
+      /* 只剩公司行的 +（明细未展开），区域/城市层已经没有 + 了 */
+      allOn.plus === allOn.companies, allOn);
     const tExpand = await page.evaluate(() => new Promise(res => {
       document.querySelectorAll('#dtXbar .xbtn')[1].click();
       const t0 = performance.now();
@@ -277,7 +270,6 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     chk('Collapse all：只剩区域行', await page.evaluate(() =>
       document.querySelectorAll('#dtTbl tbody tr.dt-group').length > 0 &&
       document.querySelectorAll('#dtTbl tbody tr.dt-company').length === 0 &&
-      document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length === 0 &&
       document.querySelectorAll('#dtTbl tbody tr.dt-child').length === 0));
 
     console.log('=== 1c. 说明列（单行省略 + 悬停浮窗给全文 + 搜索） ===');
@@ -290,11 +282,8 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-company').length > 0,
       8000, 're-expand city');
     await page.click('#dtTbl tr.dt-company .dt-toggle');
-    await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length > 0,
-      8000, 're-expand company');
-    await page.click('#dtTbl tr.dt-catgroup .dt-toggle');
     await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-child').length > 0,
-      8000, 're-expand category');
+      8000, 're-expand company');
 
     const noteCell = await page.evaluate(() => {
       const td = document.querySelector('#dtTbl tr.dt-child td.dt-note');
@@ -308,7 +297,7 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       };
     });
     console.log('    ' + JSON.stringify(noteCell));
-    chk('明细行有说明列（加 City + Fiscal Year 后第 10 列，财年与日期之间）', !!noteCell && noteCell.idx === 9, noteCell);
+    chk('明细行有说明列（第 11 列，Reason 与 Date 之间）', !!noteCell && noteCell.idx === 10, noteCell);
     chk('说明单行 + 省略号（不会被长文本撑开）', !!noteCell &&
       noteCell.ellipsis === 'ellipsis' && noteCell.nowrap === 'nowrap', noteCell);
     chk('data-tip 给全文（长于可见文字）', !!noteCell &&
@@ -402,15 +391,15 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       document.querySelectorAll('#dtTbl tbody tr.dt-child').length === 0), sorted);
 
     console.log('=== 3. 文本列筛选（取值 + 搜索）===');
-    /* 子类别列：与 Region / Category 同一套取值勾选面板 */
-    await page.click('#dtTbl thead .dt-funnel[data-col="sub"]');
-    await waitFor(page, () => document.querySelectorAll('#dtPop .dt-list label').length > 0, 8000, 'sub values');
+    /* 部门类别列：与 Region 同一套取值勾选面板 */
+    await page.click('#dtTbl thead .dt-funnel[data-col="deptcat"]');
+    await waitFor(page, () => document.querySelectorAll('#dtPop .dt-list label').length > 0, 8000, 'deptcat values');
     const subPop = await page.evaluate(() => ({
       n: document.querySelectorAll('#dtPop .dt-list label').length,
       head: document.querySelector('#dtPop .dt-pt').textContent
     }));
-    chk('子类别列头有取值面板（可勾选，不是只搜索）',
-      subPop.n > 0 && /Sub-Category · filter/.test(subPop.head), subPop);
+    chk('部门类别列头有取值面板（可勾选，不是只搜索）',
+      subPop.n > 0 && /Dept Category · filter/.test(subPop.head), subPop);
     await page.click('#dtMeta');
     await sleep(200);
     await page.click('#dtTbl thead .dt-funnel[data-col="region"]');
@@ -509,11 +498,9 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     await page.click('#dtTbl tr.dt-city .dt-toggle');
     await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-company').length > 0, 8000, 'range company');
     await page.click('#dtTbl tr.dt-company .dt-toggle');
-    await waitFor(page, () => document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length > 0, 8000, 'range cats');
-    await page.click('#dtTbl tr.dt-catgroup .dt-toggle');
     await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-child').length > 0, 8000, 'range rows');
     chk('筛选后明细金额均 ≥ 下限', await page.evaluate(() =>
-      [...document.querySelectorAll('#dtTbl tr.dt-child td:nth-child(12)')]
+      [...document.querySelectorAll('#dtTbl tr.dt-child td:nth-child(13)')]
         .every(e => Number(String(e.textContent).replace(/[^\d.-]/g, '')) >= 1000000)));
     await page.click('#dtReset');
     await waitFor(page, t => Number(document.getElementById('dtMeta').textContent.split(' ')[0].replace(/,/g, '')) === t,
@@ -643,7 +630,7 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       const r = await fetch('/api/board/detail?sort=region&dir=asc'); return (await r.json()).regionTotals[0].amount;
     });
     await page.click('#curSeg button[data-cur="RM"]');
-    await waitFor(page, () => document.querySelector('#dtTbl thead th:nth-child(12)').textContent.indexOf('(RM)') >= 0,
+    await waitFor(page, () => document.querySelector('#dtTbl thead th:nth-child(13)').textContent.indexOf('(RM)') >= 0,
       8000, 'currency RM');
     const rmFirst = await page.evaluate(async () => {
       const r = await fetch('/api/board/detail?sort=region&dir=asc&cur=RM'); return (await r.json()).regionTotals[0].amount;

@@ -232,6 +232,38 @@
   .mt-modal-b label{font-size:11.5px;color:var(--text-2);margin-top:5px;}
   .mt-modal-f{padding:11px 18px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;}
   .mt-err{font-size:11.5px;color:var(--danger);min-height:14px;}
+  /* 规则中心：类别概览卡片 */
+  .mt-cats{display:flex;gap:12px;margin-bottom:18px;flex-wrap:wrap;}
+  .mt-cat-card{flex:1 1 170px;min-width:160px;background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:7px;}
+  .mt-cat-n{font-size:13px;font-weight:700;color:var(--brand-d);}
+  .mt-cat-m{font-size:11px;color:var(--muted);flex:1;}
+  .mt-cat-add{border-style:dashed;background:var(--surface-2);}
+  /* 规则说明（自然语言） */
+  .mt-group{margin-bottom:18px;}
+  .mt-group-h{font-size:13px;font-weight:700;color:var(--brand-d);padding:7px 0 9px;
+    border-bottom:1px solid var(--border);margin-bottom:9px;}
+  .mt-group-h .mt-count{font-weight:400;margin-left:6px;}
+  .mt-rule-list{list-style:none;margin:0;padding:0;counter-reset:mtRule;}
+  .mt-rule-item{position:relative;background:var(--surface);border:1px solid var(--border);
+    border-radius:7px;padding:11px 14px 11px 44px;margin-bottom:8px;}
+  .mt-rule-item::before{counter-increment:mtRule;content:counter(mtRule);position:absolute;left:13px;top:11px;
+    width:20px;height:20px;border-radius:50%;background:var(--brand);color:#fff;
+    font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;}
+  .mt-rule-sent{font-size:13px;color:var(--text);line-height:1.6;}
+  .mt-rule-meta{font-size:11px;color:var(--muted);margin-top:5px;}
+  .mt-rule-item.mt-disabled{opacity:.55;}
+  .mt-rule-item{cursor:pointer;}
+  .mt-rule-item:hover{border-color:var(--brand);}
+  .mt-detail-link{color:var(--brand-d);margin-left:4px;}
+  .mt-rule-detail{margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);cursor:default;}
+  .mt-detail-hd{font-size:11.5px;color:var(--text-2);margin-bottom:8px;}
+  .mt-detail-table{font-size:11.5px;}
+  .mt-detail-table td{max-width:520px;word-break:break-all;}
+  .mt-hint{font-size:11px;color:var(--muted);margin:-2px 0 4px;}
+  .mt-preview{font-size:12px;color:var(--brand-d);background:var(--surface-2);
+    border:1px solid var(--border);border-radius:5px;padding:8px 10px;line-height:1.5;}
+  .mt-preview-err{color:var(--danger);}
   [data-theme="dark"] .mt-tip{background:rgba(255,255,255,.04);}
   .dbchip{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--text-2);
     background:var(--surface-2);border:1px solid var(--border);border-radius:999px;padding:4px 11px;
@@ -577,6 +609,22 @@
   .deadt2{font-size:13.5px;color:#a8b2c4;margin-bottom:20px;line-height:1.7;}
   .deadt3{font-size:12px;color:#8b96ab;line-height:1.9;}
   .deadt3 code{background:#1e2739;color:#7fd1b0;padding:2px 8px;border-radius:6px;font-family:var(--mono);}
+
+  /* 可搜索下拉：输入框 + 三角按钮，输入即过滤，点三角才展开；菜单挂 body(fixed) 防裁剪 */
+  .combo-wrap{position:relative;display:flex;align-items:center;}
+  .combo-wrap input{flex:1;min-width:0;padding-right:26px;}
+  .combo-btn{position:absolute;right:3px;top:50%;transform:translateY(-50%);width:20px;height:24px;
+    border:none;background:transparent;color:var(--text-2);cursor:pointer;font-size:11px;line-height:1;
+    display:flex;align-items:center;justify-content:center;border-radius:4px;}
+  .combo-btn:hover{background:var(--hover);color:var(--brand);}
+  .combo-menu{position:fixed;z-index:9500;background:var(--surface);border:1px solid var(--border-3);
+    border-radius:8px;box-shadow:0 14px 40px -12px rgba(16,24,40,.34);padding:5px;max-height:320px;
+    overflow-y:auto;display:none;min-width:120px;}
+  .combo-menu.show{display:block;}
+  .combo-menu .cm-opt{padding:6px 10px;font-size:12.5px;color:var(--text);cursor:pointer;border-radius:5px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .combo-menu .cm-opt:hover,.combo-menu .cm-opt.active{background:var(--brand-l);color:var(--brand);}
+  .combo-menu .cm-none{padding:6px 10px;font-size:12px;color:var(--muted);}
 
   /* ---------------- 浮动菜单 ---------------- */
   .popmenu{position:absolute;z-index:80;background:var(--surface);border:1px solid var(--border);
@@ -2122,7 +2170,7 @@ async function loadDimPending(){
     bar.style.display = "none"; return;
   }
   try{
-    const d = await api(`/api/pending-map?dim=${encodeURIComponent(state.table)}`);
+    const d = await api(`/api/pending-map?dim=${encodeURIComponent(state.table)}&limit=300`);
     state.pendingRows = d.pending || [];
     state.dimColValues = d.col_values || {};   // 维度表各列已有取值，供新增/编辑下拉复用
     if(!state.pendingRows.length){ bar.style.display = "none"; return; }
@@ -2271,25 +2319,94 @@ async function saveNewRow(){
     await Promise.all([loadRows(), loadTables(), loadDimPending()]);
   }catch(e){ toast("保存失败: "+e.message); }
 }
-function beginInlineEdit(td){
-  if(td.querySelector("input")) return;
+// 把普通 input 升级为「可搜索下拉」：输入即过滤候选，点三角才展开菜单；菜单挂 body(fixed) 防表格裁剪。
+// 保留 input 本身（含 data-col），所以 saveEditor 的取值逻辑无需改动。
+function attachCombo(input, opts, onChange){
+  if(!input || input.disabled) return;
+  const wrap = document.createElement("div");
+  wrap.className = "combo-wrap";
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "combo-btn"; btn.title = "展开选项";
+  btn.innerHTML = "▼";
+  wrap.appendChild(btn);
+  const menu = document.createElement("div");
+  menu.className = "combo-menu";
+  document.body.appendChild(menu);
+  let openFlag = false;
+  const all = (opts||[]).filter(x=>x!=null && String(x)!=="").map(x=>String(x));
+  const render = (q)=>{
+    const kw = (q||"").toLowerCase();
+    const list = all.filter(x=>!kw || x.toLowerCase().indexOf(kw)>=0);
+    if(!list.length){ menu.innerHTML = '<div class="cm-none">无匹配项（可直接输入新值）</div>'; return; }
+    menu.innerHTML = "";
+    list.forEach(v=>{
+      const o = document.createElement("div");
+      o.className = "cm-opt" + (v===input.value ? " active" : "");
+      o.textContent = v;
+      o.onmousedown = (e)=>{ e.preventDefault(); input.value = v; hide(); if(onChange) onChange(); };
+      menu.appendChild(o);
+    });
+  };
+  const place = ()=>{
+    const r = input.getBoundingClientRect();
+    menu.style.left = r.left + "px";
+    menu.style.top = (r.bottom + 2) + "px";
+    menu.style.minWidth = Math.max(120, r.width) + "px";
+  };
+  const show = (useFilter)=>{ place(); render(useFilter ? input.value : ""); menu.classList.add("show"); openFlag = true; };
+  const hide = ()=>{ menu.classList.remove("show"); openFlag = false; };
+  // 阻止按钮 mousedown 抢焦点，否则 input 失焦会触发 onblur 保存、把刚展开的菜单关掉
+  btn.onmousedown = (e)=>{ e.preventDefault(); };
+  btn.onclick = (e)=>{ e.preventDefault(); e.stopPropagation(); openFlag ? hide() : show(false); };
+  input.oninput = ()=>{ if(openFlag) render(input.value); };
+  const outside = (e)=>{ if(openFlag && !menu.contains(e.target) && e.target!==btn && !wrap.contains(e.target)) hide(); };
+  document.addEventListener("mousedown", outside);
+  input._comboHide = hide;
+  input._comboDestroy = ()=>{ hide(); document.removeEventListener("mousedown", outside); menu.remove(); };
+  return input;
+}
+
+async function beginInlineEdit(td){
+  if(td.querySelector("input,select")) return;
   const idx = +td.dataset.ie, col = td.dataset.col;
   const row = state.data[idx]; if(!row) return;
   const old = row[col]==null ? "" : String(row[col]);
   const pending = pendingForCol(col);
+  const isCatCol = state.table === "dim_fc_category" && (/^业务类别\d+$/.test(col) || col === "部门类别");
   td.innerHTML = "";
-  const inp = document.createElement(pending.length ? "input" : "input");
-  inp.type = "text";
-  inp.value = old;
-  if(pending.length){
-    inp.setAttribute("list", `ie_${exId(col)}`);
-    const dl = document.createElement("datalist"); dl.id = `ie_${exId(col)}`;
-    pending.forEach(v=>{ const o=document.createElement("option"); o.value=v; dl.appendChild(o); });
-    td.appendChild(inp); td.appendChild(dl);
-  } else td.appendChild(inp);
+  let inp;
+  if(isCatCol){
+    // 业务类别列：可搜索下拉（输入即过滤、点三角展开全量），既能选已有值也能输入新值。
+    // 不用原生 select（不能搜索）也不用 datalist（会按预填当前值过滤只剩少数几项）。
+    let opts = [];
+    try{
+      const d = await api(`/api/tables/${encodeURIComponent(state.table)}/values?col=${encodeURIComponent(col)}&limit=500`);
+      opts = (d.values||[]).map(x=>x.v!=null?String(x.v):"").filter(x=>x!=="");
+    }catch(e){}
+    if(old && opts.indexOf(old)<0 && old) opts.unshift(old);
+    pending.forEach(v=>{ const s=String(v); if(s && opts.indexOf(s)<0) opts.push(s); });
+    inp = document.createElement("input");
+    inp.type = "text"; inp.value = old;
+    td.appendChild(inp);
+    attachCombo(inp, opts, ()=>finish(true));
+  }else{
+    inp = document.createElement("input");
+    inp.type = "text";
+    inp.value = old;
+    if(pending.length){
+      inp.setAttribute("list", `ie_${exId(col)}`);
+      const dl = document.createElement("datalist"); dl.id = `ie_${exId(col)}`;
+      pending.forEach(v=>{ const o=document.createElement("option"); o.value=v; dl.appendChild(o); });
+      td.appendChild(inp); td.appendChild(dl);
+    }else td.appendChild(inp);
+  }
   let done = false;
   const finish = async (save)=>{
     if(done) return; done = true;
+    if(inp._comboHide) inp._comboHide();
+    if(inp._comboDestroy) inp._comboDestroy();
     const val = inp.value;
     if(!save || val === old){
       td.textContent = old; td.title = old; return;
@@ -2305,8 +2422,8 @@ function beginInlineEdit(td){
     if(e.key==="Enter"){ e.preventDefault(); finish(true); }
     else if(e.key==="Escape"){ e.preventDefault(); finish(false); }
   };
-  inp.onblur = ()=>finish(true);
-  inp.focus(); inp.select();
+  inp.onblur = ()=>setTimeout(()=>{ if(!done) finish(true); }, 150);  // 延迟，避免点选项时 blur 抢先
+  inp.focus(); if(inp.select) inp.select();
 }
 
 function updatePager(total){
@@ -2400,6 +2517,9 @@ async function loadColValues(){
   const seq = ++PM.seq;
   const p = new URLSearchParams({col:PM.col, limit:200});
   if(PM.q) p.set("q", PM.q);
+  // 级联筛选（Excel 式）：只列其它筛选条件下仍可见的取值
+  p.set("filters", JSON.stringify(state.filters||[]));
+  if(state.search) p.set("search", state.search);
   try{
     const d = await api(`/api/tables/${encodeURIComponent(state.table)}/values?`+p);
     if(seq !== PM.seq) return;
@@ -2613,17 +2733,35 @@ function openEditor(row){
     f.className = "field" + (isPk?" pk":"") + (auto?" auto":"");
     // 主键、长字段名、长取值占整行；其余两列排布，缩短长表单滚动
     if(isPk || visLen(c.name) > 22 || visLen(val) > 52) f.classList.add("wide");
-    f.innerHTML = `<label>${esc(c.name)}</label>`+
-      `<input type="${num?"number":"text"}"${num?' step="any"':''} data-col="${esc(c.name)}" `+
-      `value="${esc(val)}"${lock?' disabled':''}${auto?' placeholder="保存后自动生成"':''}>`;
-    grid.appendChild(f);
+    const isCatCol = state.table === "dim_fc_category" && (/^业务类别\d+$/.test(c.name) || c.name === "部门类别");
+    if(isCatCol){
+      // 业务类别字段：可搜索下拉（输入即过滤、点三角展开全量），也能输入新值
+      f.innerHTML = `<label>${esc(c.name)}</label>`+
+        `<input type="text" data-col="${esc(c.name)}" value="${esc(val)}"${lock?' disabled':''} `+
+        `placeholder="输入搜索或点 ▼ 展开">`;
+      grid.appendChild(f);
+      const inp = f.querySelector('input');
+      (async()=>{
+        try{
+          const d = await api(`/api/tables/${encodeURIComponent(state.table)}/values?col=${encodeURIComponent(c.name)}&limit=500`);
+          const opts = (d.values||[]).map(x=>x.v!=null?String(x.v):'').filter(x=>x!=='');
+          if(val && opts.indexOf(val)<0) opts.unshift(val);
+          attachCombo(inp, opts);
+        }catch(e){ attachCombo(inp, val?[val]:[]); }
+      })();
+    }else{
+      f.innerHTML = `<label>${esc(c.name)}</label>`+
+        `<input type="${num?"number":"text"}"${num?' step="any"':''} data-col="${esc(c.name)}" `+
+        `value="${esc(val)}"${lock?' disabled':''}${auto?' placeholder="保存后自动生成"':''}>`;
+      grid.appendChild(f);
+    }
   });
   body.appendChild(grid);
   state._editing = row;
   openMask("editMask");
 }
 async function saveEditor(){
-  const inputs = document.querySelectorAll("#editBody input[data-col]");
+  const inputs = document.querySelectorAll("#editBody input[data-col], #editBody select[data-col]");
   const payload = {};
   inputs.forEach(inp=>{ if(!inp.disabled) payload[inp.dataset.col] = inp.value; });
   const editing = state._editing;
@@ -4865,7 +5003,7 @@ async function renderMaintPage(){
       </div>
     </div>
     <div class="mt-tabs">
-      <div class="mt-tab ${mtTab==='rules'?'active':''}" onclick="mtSwitch('rules')">匹配规则</div>
+      <div class="mt-tab ${mtTab==='rules'?'active':''}" onclick="mtSwitch('rules')">规则中心</div>
       <div class="mt-tab ${mtTab==='samples'?'active':''}" onclick="mtSwitch('samples')">样本与匹配度</div>
       <div class="mt-tab ${mtTab==='logs'?'active':''}" onclick="mtSwitch('logs')">运行日志</div>
     </div>
@@ -4887,21 +5025,101 @@ function mtRenderBody(){
 }
 function mtRulesHTML(){
   const rs=mtStat.rules||[];
-  const boardName={category:'业务类别',agg:'聚合归集',mapping:'维度映射'};
-  let h=`<div class="mt-tip">规则按优先级从小到大执行，命中即停。自然语言规则由助手编译成结构化 JSON 后保存；运行时只执行结构，不做语义理解。</div>
-    <div class="mt-bar"><button class="btn" onclick="mtEditRule()">+ 新增规则</button>
-      <span class="mt-count">共 ${rs.length} 条规则</span></div>`;
-  if(!rs.length) return h+'<div class="mt-empty">还没有规则。点「新增规则」，或让助手帮你把一句话编译成规则。</div>';
-  h+='<table class="mt-table"><thead><tr><th>优先级</th><th>板块</th><th>名称</th><th>规则描述</th><th>命中</th><th>状态</th><th>操作</th></tr></thead><tbody>';
-  rs.forEach(r=>{
-    h+=`<tr><td>${r.priority}</td><td>${boardName[r.board]||r.board}</td><td>${esc(r.name||'')}</td>`
-      +`<td class="mt-nl">${esc(r.nl_text||'')}</td><td>${r.hit_count}</td>`
-      +`<td>${r.enabled?'<span class="mt-on">启用</span>':'<span class="mt-off">停用</span>'}</td>`
-      +`<td><a href="javascript:;" onclick="mtEditRule(${r.id})">编辑</a> · `
-      +`<a href="javascript:;" onclick="mtToggle(${r.id})">${r.enabled?'停用':'启用'}</a> · `
-      +`<a href="javascript:;" onclick="mtDelRule(${r.id})">删除</a></td></tr>`;
+  const cats=mtStat.categories||[];
+  let h=`<div class="mt-tip">每个业务类别的既有规则（含训练样本与手工规则）按优先级从小到大执行、命中即停。点类别卡片上的「+ 新增规则」只针对该类别；规则由助手编译成结构化 JSON 后保存，运行时只执行结构、不做语义理解。</div>`;
+  // 类别概览卡片
+  h+='<div class="mt-cats">';
+  cats.forEach(c=>{
+    h+=`<div class="mt-cat-card"><div class="mt-cat-n">${esc(c.name)}</div>`
+      +`<div class="mt-cat-m">规则 ${c.rules} 条 · 样本 ${c.samples.toLocaleString()} 条</div>`
+      +`<button class="btn sm" onclick="mtEditRule(0,'${esc(c.name)}')">+ 新增规则</button></div>`;
   });
-  return h+'</tbody></table>';
+  h+=`<div class="mt-cat-card mt-cat-add"><div class="mt-cat-n">+ 新增业务类别</div>`
+    +`<div class="mt-cat-m">在数据表新增一列类别 + 对应匹配度</div>`
+    +`<button class="btn ghost sm" onclick="mtAddCategory()">添加类别</button></div>`;
+  h+='</div>';
+  if(!rs.length) return h+'<div class="mt-empty">还没有规则。点类别卡片上的「+ 新增规则」，或让助手帮你把一句话编译成规则。</div>';
+  // 按类别分组，每条规则用自然语言描述展示（合并原「规则说明」）
+  const groups={}; rs.forEach(r=>{ (groups[r.board]||(groups[r.board]=[])).push(r); });
+  cats.forEach(c=>{
+    const list=(groups[c.name]||[]).slice().sort((a,b)=>(a.priority-b.priority)||(a.id-b.id));
+    if(!list.length) return;
+    h+=`<div class="mt-group"><div class="mt-group-h">${esc(c.name)} <span class="mt-count">${list.length} 条规则</span></div>`;
+    h+='<ol class="mt-rule-list">';
+    list.forEach(r=>{
+      h+=`<li class="mt-rule-item ${r.enabled?'':'mt-disabled'}" id="mtRuleLi${r.id}" onclick="if(event.target.tagName!=='A')mtRuleDetailInline(${r.id})">`
+        +`<div class="mt-rule-sent">${esc(r.desc||r.nl_text||'')}</div>`
+        +`<div class="mt-rule-meta">优先级 ${r.priority} · 命中 ${r.hit_count} 次`
+        +(r.enabled?'':' · <span class="mt-off">已停用</span>')
+        +(r.name?' · '+esc(r.name):'')
+        +` · <a href="javascript:;" onclick="mtEditRule(${r.id})">编辑</a>`
+        +` · <a href="javascript:;" onclick="mtToggle(${r.id})">${r.enabled?'停用':'启用'}</a>`
+        +` · <a href="javascript:;" onclick="mtRuleDetailInline(${r.id})">匹配写法</a>`
+        +` · <a href="javascript:;" onclick="mtDelRule(${r.id})">删除</a>`
+        +`</div><div class="mt-rule-detail" id="mtDetail${r.id}" style="display:none;"></div></li>`;
+    });
+    h+='</ol></div>';
+  });
+  return h;
+}
+async function mtAddCategory(){
+  if(!confirm("确定新增一个业务类别？会在业务分类表加『业务类别N』和『匹配度N』两列。")) return;
+  try{
+    const r=await api('/api/maint/add-category',{method:'POST'});
+    toast('已新增 '+r.name); await renderMaintPage();
+  }catch(e){ toast(e.message); }
+}
+async function mtRuleDetailInline(id){
+  const box=document.getElementById('mtDetail'+id); if(!box) return;
+  if(box.style.display==='block'){ box.style.display='none'; return; }
+  box.style.display='block'; box.innerHTML='<div class="mt-empty">加载中…</div>';
+  try{
+    const r=await api('/api/maint/rules/'+id+'/matches');
+    if(!r.ok){ box.innerHTML='<div class="mt-empty">'+esc(r.error||'加载失败')+'</div>'; return; }
+    if(!r.items.length){ box.innerHTML='<div class="mt-empty">当前没有匹配到任何写法</div>'; return; }
+    let hh=`<div class="mt-detail-hd">匹配到 <b>${r.variants}</b> 种写法 / <b>${r.total_rows.toLocaleString()}</b> 行`
+      +(r.truncated?'（仅显示前 '+r.items.length+' 种）':'')+`</div>`;
+    hh+='<table class="mt-table mt-detail-table"><thead><tr><th>供应商写法</th><th>当前类别1</th><th>行数</th></tr></thead><tbody>';
+    r.items.forEach(x=>{ hh+=`<tr><td>${esc(x.supplier)}</td><td>${esc(x.cat1||'（空）')}</td><td>${x.rows}</td></tr>`; });
+    box.innerHTML=hh+'</tbody></table>';
+  }catch(e){ box.innerHTML='<div class="mt-empty">加载失败：'+esc(e.message)+'</div>'; }
+}
+function mtReadableHTML(){
+  const rs=mtStat.rules||[];
+  const boardName={};
+  let h=`<div class="mt-tip">下面是当前全部匹配规则的自然语言描述，按板块分组、优先级从小到大排列（命中即停）。描述由实际规则结构生成，与实际执行一致。</div>`;
+  if(!rs.length) return h+'<div class="mt-empty">还没有匹配规则。到「匹配规则」页新增，或让助手把一句话编译成规则。</div>';
+  const groups={};
+  rs.forEach(r=>{ (groups[r.board]||(groups[r.board]=[])).push(r); });
+  Object.keys(groups).forEach(b=>{
+    h+=`<div class="mt-group"><div class="mt-group-h">${boardName[b]||b} <span class="mt-count">${groups[b].length} 条</span></div>`;
+    h+='<ol class="mt-rule-list">';
+    groups[b].forEach(r=>{
+      h+=`<li class="mt-rule-item ${r.enabled?'':'mt-disabled'}" onclick="mtRuleDetail(${r.id})">`
+        +`<div class="mt-rule-sent">${esc(r.desc||r.nl_text||'')}</div>`
+        +`<div class="mt-rule-meta">优先级 ${r.priority} · 命中 ${r.hit_count} 次`
+        +(r.enabled?'':' · <span class="mt-off">已停用</span>')
+        +(r.name?' · '+esc(r.name):'')+' · <span class="mt-detail-link">查看匹配写法 ▸</span>'+`</div>`
+        +`<div class="mt-rule-detail" id="mtDetail${r.id}" style="display:none;"></div></li>`;
+    });
+    h+='</ol></div>';
+  });
+  return h;
+}
+async function mtRuleDetail(id){
+  const box=document.getElementById('mtDetail'+id); if(!box) return;
+  if(box.style.display==='block'){ box.style.display='none'; return; }
+  box.style.display='block'; box.innerHTML='<div class="mt-empty">加载中…</div>';
+  try{
+    const r=await api('/api/maint/rules/'+id+'/matches');
+    if(!r.ok){ box.innerHTML='<div class="mt-empty">'+esc(r.error||'加载失败')+'</div>'; return; }
+    if(!r.items.length){ box.innerHTML='<div class="mt-empty">当前没有匹配到任何写法</div>'; return; }
+    let h=`<div class="mt-detail-hd">匹配到 <b>${r.variants}</b> 种写法 / <b>${r.total_rows.toLocaleString()}</b> 行`
+      +(r.truncated?'（仅显示前 '+r.items.length+' 种）':'')+`</div>`;
+    h+='<table class="mt-table mt-detail-table"><thead><tr><th>供应商写法</th><th>当前类别1</th><th>行数</th></tr></thead><tbody>';
+    r.items.forEach(x=>{ h+=`<tr><td>${esc(x.supplier)}</td><td>${esc(x.cat1||'（空）')}</td><td>${x.rows}</td></tr>`; });
+    box.innerHTML=h+'</tbody></table>';
+  }catch(e){ box.innerHTML='<div class="mt-empty">加载失败：'+esc(e.message)+'</div>'; }
 }
 function mtSamplesHTML(){
   const s=mtStat.samples||{};
@@ -4913,8 +5131,8 @@ function mtSamplesHTML(){
       ${Object.entries(s).map(([k,v])=>'<div class="mt-card"><div class="mt-card-n">'+v.toLocaleString()+'</div><div class="mt-card-l">'+(srcLabel[k]||k)+'</div></div>').join('')}
     </div>`;
   h+=`<div class="mt-bar"><input id="mtRef" class="mt-input" placeholder="PRPO 单号">
-      <input id="mtCat1" class="mt-input" placeholder="产品类别1">
-      <input id="mtCat2" class="mt-input" placeholder="产品类别2（可空）">
+      <input id="mtCat1" class="mt-input" placeholder="业务类别1">
+      <input id="mtCat2" class="mt-input" placeholder="业务类别2（可空）">
       <button class="btn" onclick="mtAdjust()">调整并训练</button></div>`;
   const dist=mtStat.match_dist||{};
   const entries=Object.entries(dist).sort((a,b)=>b[1]-a[1]);
@@ -4930,35 +5148,69 @@ function mtLogsHTML(){
   ls.forEach(l=>{ h+=`<tr><td>${esc(l.run_at)}</td><td>${esc(l.board)}</td><td>${esc(l.trigger)}</td><td>${l.new_rows}</td><td>${l.applied}</td></tr>`; });
   return h+'</tbody></table>';
 }
-function mtEditRule(id){
+function mtEditRule(id, presetBoard){
   const r=(mtStat.rules||[]).find(x=>x.id===id)||{};
   const box=document.getElementById("mtBody");
+  const nl = r.nl_text || r.desc || '';
+  const cats=(mtStat.categories||[]).map(x=>x.name);
+  const boardOpts=cats.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
   box.insertAdjacentHTML('beforeend', `<div class="mt-modal" id="mtModal">
     <div class="mt-modal-c">
       <div class="mt-modal-h">${id?'编辑规则':'新增规则'}<a href="javascript:;" onclick="mtCloseModal()">×</a></div>
       <div class="mt-modal-b">
-        <label>板块</label><select id="mRuleBoard" class="mt-input">
-          <option value="category">业务类别</option><option value="agg">聚合归集</option><option value="mapping">维度映射</option></select>
-        <label>名称</label><input id="mRuleName" class="mt-input" value="${esc(r.name||'')}">
-        <label>自然语言描述（备查）</label><input id="mRuleNL" class="mt-input" value="${esc(r.nl_text||'')}" placeholder="如：供应商为华晨宝马的，产品类别1归为厂家采购">
-        <label>结构化规则 JSON（when/then）</label>
-        <textarea id="mRuleJson" class="mt-textarea" placeholder='{"when":{"field":"供应商名称","op":"contains","value":"华晨宝马"},"then":{"产品类别1":"厂家采购"}}'>${r.rule_json||''}</textarea>
+        <label>用一句话描述规则</label>
+        <textarea id="mRuleNL" class="mt-textarea" placeholder="如：供应商为华晨宝马的，都归为厂家采购" oninput="mtCompile()">${esc(nl)}</textarea>
+        <div class="mt-hint" id="mCompileHint">支持「供应商/说明/部门」+「为/包含/不含/以…开头/等于」+「归为…」；写入字段由下方板块决定</div>
+        <div class="mt-preview" id="mRulePreview" style="display:none;"></div>
+        <label>板块（决定写入字段）</label><select id="mRuleBoard" class="mt-input" onchange="mtCompile()">
+          ${boardOpts}</select>
+        <label>名称（可留空，自动生成）</label><input id="mRuleName" class="mt-input" value="${esc(r.name||'')}">
         <label>优先级（小的先执行）</label><input id="mRulePri" class="mt-input" type="number" value="${r.priority||100}">
         <div class="mt-err" id="mtErr"></div>
       </div>
       <div class="mt-modal-f"><button class="btn ghost" onclick="mtCloseModal()">取消</button>
         <button class="btn" onclick="mtSaveRule(${id||0})">保存</button></div>
     </div></div>`);
-  if(r.board) document.getElementById("mRuleBoard").value=r.board;
+  const boardSel=document.getElementById("mRuleBoard");
+  if(r.board) boardSel.value=r.board;
+  else if(presetBoard) boardSel.value=presetBoard;
+  try{ window._mtCompiled = r.rule_json ? JSON.parse(r.rule_json) : null; }
+  catch(e){ window._mtCompiled = null; }
+  if(window._mtCompiled) mtShowPreview(r.desc||'');
 }
-function mtCloseModal(){ const m=document.getElementById("mtModal"); if(m) m.remove(); }
+function mtCloseModal(){ const m=document.getElementById("mtModal"); if(m) m.remove(); window._mtCompiled=null; }
+async function mtCompile(){
+  const text=document.getElementById('mRuleNL').value.trim();
+  const hint=document.getElementById('mCompileHint');
+  const boardSel=document.getElementById('mRuleBoard');
+  const board=boardSel ? boardSel.value : '';
+  if(!text){ window._mtCompiled=null; mtShowPreview(''); hint.textContent=''; return; }
+  try{
+    const r=await api('/api/maint/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,board})});
+    window._mtCompiled=r.rule; hint.textContent=''; mtShowPreview(r.desc);
+  }catch(e){ window._mtCompiled=null; hint.textContent=''; mtShowPreview('', e.message); }
+}
+function mtShowPreview(desc, err){
+  const p=document.getElementById('mRulePreview'); if(!p) return;
+  if(err){ p.style.display='block'; p.className='mt-preview mt-preview-err'; p.textContent='无法识别：'+err; return; }
+  if(!desc){ p.style.display='none'; return; }
+  p.style.display='block'; p.className='mt-preview'; p.innerHTML='<b>规则理解为：</b>'+esc(desc);
+}
 async function mtSaveRule(id){
   const err=document.getElementById("mtErr"); err.textContent="";
-  let rule; try{ rule=JSON.parse(document.getElementById("mRuleJson").value); }
-  catch(e){ err.textContent="JSON 格式错误："+e.message; return; }
-  const body={board:document.getElementById("mRuleBoard").value,
-    name:document.getElementById("mRuleName").value,
-    nl_text:document.getElementById("mRuleNL").value,
+  const text=document.getElementById("mRuleNL").value.trim();
+  let rule=window._mtCompiled;
+  if(!rule){
+    try{ const r=await api('/api/maint/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+      rule=r.rule; }catch(e){ err.textContent=e.message; return; }
+  }
+  const board=document.getElementById("mRuleBoard").value;
+  // 板块决定写入字段：then 只保留板块对应字段，值取编译出的首个非空值
+  const vals=Object.values(rule.then||{}).filter(v=>String(v||"").trim());
+  rule.then={}; rule.then[board]=vals[0]||"";
+  const body={board:board,
+    name:document.getElementById("mRuleName").value || text.slice(0,20),
+    nl_text:text,
     rule:rule, priority:parseInt(document.getElementById("mRulePri").value)||100, enabled:1};
   if(id) body.id=id;
   try{ await api("/api/maint/rules",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -4972,7 +5224,7 @@ async function mtAdjust(){
   const ref=document.getElementById("mtRef").value.trim();
   const c1=document.getElementById("mtCat1").value.trim();
   const c2=document.getElementById("mtCat2").value.trim();
-  if(!ref||!c1){ toast("请填单号与产品类别1"); return; }
+  if(!ref||!c1){ toast("请填单号与业务类别1"); return; }
   try{ const r=await api("/api/maint/adjust",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({ref_no:ref,cat1:c1,cat2:c2})}); toast(r.msg||"已调整"); await renderMaintPage(); }
   catch(e){ toast(e.message); }

@@ -3,7 +3,7 @@
 
 来源（固化入库 dim_fc_category.csv，源 Excel 在桌面且 *.xlsx 不入库）：
     - 全量 PRPO 单号（fct_prpo.表单编号，46,321 行）为基准，一单一行；
-    - 「按部门 / 产品类别1 / 产品类别2」来自 FC占比分析.xlsx「清洁版」，
+    - 「部门类别 / 业务类别1 / 业务类别2」来自 FC占比分析.xlsx「清洁版」，
       仅 14,378 个单号有值，其余留空；
     - 「部门 / 说明 / 供应商名称 / 提交日期」来自 fct_prpo 同名字段，全量带入。
 用法：
@@ -13,14 +13,16 @@
 表结构：
     id           INTEGER PRIMARY KEY AUTOINCREMENT  序号
     prpo单号     TEXT   映射 fct_prpo.表单编号
-    按部门       TEXT   清洁版（附件/售后/市场/行政/销售/DT/二手车/PX/工程/财务/ESG）
-    产品类别1    TEXT   清洁版
-    产品类别2    TEXT   清洁版
+    部门类别     TEXT   清洁版 + kNN推断（附件/售后/市场/行政/销售/DT/二手车/PX/工程/财务/ESG）
+    部门匹配度   TEXT   部门类别的置信度：清洁版标「原始」，推断行百分比
+    业务类别1    TEXT   清洁版
+    业务类别2    TEXT   清洁版
+    业务类别3    TEXT   规则写入（厂家/内部等，非清洁版）
     部门         TEXT   fct_prpo.部门
     说明         TEXT   fct_prpo.说明
     供应商名称   TEXT   fct_prpo.供应商名称
     提交日期     TEXT   fct_prpo.提交日期
-    匹配度       TEXT   推断行的类别可信度百分比；清洁版原有类别行标记「原始」
+    匹配度1/2/3 TEXT   各自业务类别的匹配度：类别1推断置信度（清洁版标「原始」）、类别2沿用推断置信度、类别3规则写入为100%
 """
 import csv
 import os
@@ -32,9 +34,10 @@ import db_manager as db
 TABLE = "dim_fc_category"
 CSV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dim_fc_category.csv")
 LABEL = "业务分类(FC)"
-DESCR = "PRPO 全量单号 → 按部门/产品类别1/产品类别2（清洁版14378标「原始」+ 供应商/说明推断其余带匹配度%）+ PRPO 部门/说明/供应商/提交日期"
+DESCR = "PRPO 全量单号 → 部门类别/业务类别1/2/3（清洁版14378标「原始」+ 供应商/说明推断其余带匹配度）+ PRPO 部门/说明/供应商/提交日期"
 
-COLS = ["prpo单号", "产品类别1", "产品类别2", "匹配度", "按部门", "部门", "说明", "供应商名称", "提交日期"]
+COLS = ["prpo单号", "业务类别1", "匹配度1", "业务类别2", "匹配度2", "业务类别3", "匹配度3",
+        "部门类别", "部门匹配度", "部门", "说明", "供应商名称", "提交日期"]
 
 
 def read_csv():
@@ -48,11 +51,11 @@ def report(con):
     fy = con.execute(
         'SELECT COUNT(*) FROM "%s" d JOIN fct_prpo p ON p."表单编号"=d."prpo单号"' % TABLE
     ).fetchone()[0]
-    cat1 = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("产品类别1")<>\'\'' % TABLE
+    cat1 = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("业务类别1")<>\'\'' % TABLE
                        ).fetchone()[0]
-    dept = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("按部门")<>\'\'' % TABLE
+    dept = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("部门类别")<>\'\'' % TABLE
                        ).fetchone()[0]
-    print("%s：%d 行；映射 fct_prpo 命中 %d 行；清洁版有分类 %d 行 / 有按部门 %d 行"
+    print("%s：%d 行；映射 fct_prpo 命中 %d 行；清洁版有分类 %d 行 / 有部门类别 %d 行"
           % (TABLE, n, fy, cat1, dept))
 
 
