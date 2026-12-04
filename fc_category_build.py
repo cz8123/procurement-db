@@ -3,7 +3,7 @@
 
 来源（固化入库 dim_fc_category.csv，源 Excel 在桌面且 *.xlsx 不入库）：
     - 全量 PRPO 单号（fct_prpo.表单编号，46,321 行）为基准，一单一行；
-    - 「部门类别 / 业务类别1 / 业务类别2」来自 FC占比分析.xlsx「清洁版」，
+    - 「业务类别 / 业务子类别 / 保险类别」来自 FC占比分析.xlsx「清洁版」，
       仅 14,378 个单号有值，其余留空；
     - 「部门 / 说明 / 供应商名称 / 提交日期」来自 fct_prpo 同名字段，全量带入。
 用法：
@@ -13,16 +13,17 @@
 表结构：
     id           INTEGER PRIMARY KEY AUTOINCREMENT  序号
     prpo单号     TEXT   映射 fct_prpo.表单编号
-    部门类别     TEXT   清洁版 + kNN推断（附件/售后/市场/行政/销售/DT/二手车/PX/工程/财务/ESG）
-    部门匹配度   TEXT   部门类别的置信度：清洁版标「原始」，推断行百分比
-    业务类别1    TEXT   清洁版
-    业务类别2    TEXT   清洁版
-    业务类别3    TEXT   规则写入（厂家/内部等，非清洁版）
-    部门         TEXT   fct_prpo.部门
-    说明         TEXT   fct_prpo.说明
-    供应商名称   TEXT   fct_prpo.供应商名称
-    提交日期     TEXT   fct_prpo.提交日期
-    匹配度1/2/3 TEXT   各自业务类别的匹配度：类别1推断置信度（清洁版标「原始」）、类别2沿用推断置信度、类别3规则写入为100%
+    业务子类别   TEXT   清洁版 + kNN推断
+    业务子类别匹配度 TEXT 置信度：样本/手动/推断百分比
+    保险类别     TEXT   清洁版 + 赠送/续保重判
+    保险类别匹配度 TEXT 置信度
+    是否内部采购 TEXT   规则写入：是/否（原「内部采购」592 行）
+    是否内部采购匹配度 TEXT 沿用原「匹配度3」
+    是否厂家采购 TEXT   规则写入：是/否（原「厂家采购」110 行，从旧业务类别3 拆出）
+    是否厂家采购匹配度 TEXT 沿用原「匹配度3」
+    业务类别     TEXT   清洁版 + kNN推断（附件/售后/市场/行政/销售/DT/二手车/PX/工程/财务/ESG）
+    业务类别匹配度 TEXT 置信度
+    部门 / 说明 / 供应商名称 / 提交日期 TEXT 来自 fct_prpo
 """
 import csv
 import os
@@ -34,10 +35,11 @@ import db_manager as db
 TABLE = "dim_fc_category"
 CSV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dim_fc_category.csv")
 LABEL = "业务分类(FC)"
-DESCR = "PRPO 全量单号 → 部门类别/业务类别1/2/3（清洁版14378标「原始」+ 供应商/说明推断其余带匹配度）+ PRPO 部门/说明/供应商/提交日期"
+DESCR = "PRPO 全量单号 → 业务类别/业务子类别/保险类别/是否内部采购/是否厂家采购（清洁版14378标「原始」+ 推断带匹配度）+ PRPO 部门/说明/供应商/提交日期"
 
-COLS = ["prpo单号", "业务类别1", "匹配度1", "业务类别2", "匹配度2", "业务类别3", "匹配度3",
-        "部门类别", "部门匹配度", "部门", "说明", "供应商名称", "提交日期"]
+COLS = ["prpo单号", "业务子类别", "业务子类别匹配度", "保险类别", "保险类别匹配度",
+        "是否内部采购", "是否内部采购匹配度", "是否厂家采购", "是否厂家采购匹配度",
+        "业务类别", "业务类别匹配度", "部门", "说明", "供应商名称", "提交日期"]
 
 
 def read_csv():
@@ -51,11 +53,11 @@ def report(con):
     fy = con.execute(
         'SELECT COUNT(*) FROM "%s" d JOIN fct_prpo p ON p."表单编号"=d."prpo单号"' % TABLE
     ).fetchone()[0]
-    cat1 = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("业务类别1")<>\'\'' % TABLE
+    cat1 = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("业务子类别")<>\'\'' % TABLE
                        ).fetchone()[0]
-    dept = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("部门类别")<>\'\'' % TABLE
+    dept = con.execute('SELECT COUNT(*) FROM "%s" WHERE TRIM("业务类别")<>\'\'' % TABLE
                        ).fetchone()[0]
-    print("%s：%d 行；映射 fct_prpo 命中 %d 行；清洁版有分类 %d 行 / 有部门类别 %d 行"
+    print("%s：%d 行；映射 fct_prpo 命中 %d 行；清洁版有分类 %d 行 / 有业务类别 %d 行"
           % (TABLE, n, fy, cat1, dept))
 
 
@@ -73,6 +75,10 @@ def build(con, recreate=False):
             con.execute('ALTER TABLE "%s" ADD COLUMN "%s" TEXT' % (TABLE, c))
     con.execute(
         'CREATE UNIQUE INDEX IF NOT EXISTS ix_fc_cat_prpo ON "%s"("prpo单号")' % TABLE)
+    # 看板四个全局筛选要走索引，否则带筛选的 /data 会退化成多次全表扫描
+    for name, col in (("ix_fc_biz", "业务类别"), ("ix_fc_sub", "业务子类别"),
+                      ("ix_fc_internal", "是否内部采购"), ("ix_fc_oemp", "是否厂家采购")):
+        con.execute('CREATE INDEX IF NOT EXISTS "%s" ON "%s"("%s")' % (name, TABLE, col))
     # 幂等：清空后全量重写；清 sqlite_sequence 保证 id 恒从 1 连续
     con.execute('DELETE FROM "%s"' % TABLE)
     if con.execute(

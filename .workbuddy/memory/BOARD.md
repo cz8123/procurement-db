@@ -464,3 +464,10 @@
 - **前端** `board.js`：DT_COLS 14 列（region/city/company/cat1/cat2/cat3/deptcat/supplier/method/reason/note/date/amount/paid），列宽重分配；树从五级降为四级（区域→城市→公司→明细），删 dt-catgroup 渲染+toggle-category+keys.G；group/city/company 的 colspan 11/10/9；明细行 i=1 给 └。`dtSetAll` 只展 region+city（展开公司=铺 6200 行明细会卡死，实测从 1667ms 降到 <600ms）。
 - **离线**：`board_export.py` ROW_COLS 末尾加 cat1/cat2/cat3/deptcat、ROW_SQL 加 fc JOIN 与列、build_rows 解包+填值（其它视图仍用 fy/category/sub，故不删旧列）；`snapshot.js` DETAIL_KEYS/field/out 同步，删 gmap/categoryTotals。临时导出 13.06MB（未覆盖 exports/ 正式文件）。
 - **测试**：`detail_table_check` 重写为 14 列/新列取值筛选/四级树/展开公司直接出明细/Expand all 到公司层，**56/0**；`snapshot_check` 同步离线断言 **77/0**；board 339/0、page_tabs 28/0、ui_focus 41/0、visual_tools 31/0。坑：取值接口对空类别返回 `""`，测试比对时 opts 要 filter(Boolean)；表头 "Business Cat 2/3"、"PRPO Amount (RMB)" 在 1600px 会被省略号截断，列宽需 ≥8.5%/9.8%。未提交/推送；未重导离线版（仅临时导出验证）。
+
+## 72 修订：Detail 恢复 Category / Sub-Category（12-03，用户「还是要之前的 category 和子类别加回来」）
+- **列序**：Region → City → Company → **Category → Sub-Category** → 业务类别1/2/3 → 部门类别 → Supplier → Method → Reason → Note → Date → PRPO Amount → PO Paid，共 **16 列**；只加回 Category/Sub-Category，**FY 不恢复**，业务类别与部门类别保留。
+- **后端** `board_api.py`：`DETAIL_TEXT/EXPR` 在 company 后加 `p."Category"` 与 `SUB_EXPR`（子类目走 dim_agg 聚合值，和全站筛选同口径）；`/detail/values` 自动支持两列取值勾选；`columns` 顺序与前端严格一致。
+- **前端** `board.js`：DT_COLS 16 列，列宽按 1600px 实测重排（合计100%）；组行 gmeta colspan 区域 11→13、城市 10→12、公司 9→11。表头箭头改为**仅排序列渲染 `<i class="dt-arrow">`**，腾出 8px 给 16 列表头；实测 16 个表头 0 截断。`Expand all` 仍只展开到公司层，不变。
+- **离线** `snapshot.js`：DETAIL_KEYS / field / 行输出加 category/sub（`board_export.py` 的 ROW_COLS/ROW_SQL 早就有，无需改）；临时导出 13.06MB（未覆盖 `exports/` 正式文件）。
+- **测试**：`detail_table_check` 56/0（16 列、Category/Sub 有值且可筛选、列序号、合计脚注 14/15、说明 idx 12、金额表头 15）；`snapshot_check` 77/0（临时快照）；`page_tabs_check` 28/0、`ui_focus_check` 41/0、`colfilter_check` 34/0 均通过。未提交/推送。

@@ -41,8 +41,8 @@ ROW_COLS = [
     # 明细表「Single Source Reason」列：豁免理由 / 单一来源理由合并（两者互斥），
     # 已按 dim_agg 映射成聚合名，离线表格与在线逐字一致
     "reason",
-    # Detail 表格新增的业务类别1/2/3 + 部门类别（dim_fc_category 按 prpo单号 1:1 JOIN）
-    "cat1", "cat2", "cat3", "deptcat",
+    # Detail 表格新增的业务子类别/2/3 + 业务类别（dim_fc_category 按 prpo单号 1:1 JOIN）
+    "cat1", "cat2", "cat3", "deptcat", "oemp", "closed",
 ]
 # 这几列是数值，其余做字典编码
 NUM_COLS = {"amount", "days", "poPaid", "month"}
@@ -62,7 +62,13 @@ SELECT dash_po."No.",dash_po."Date",dash_po."FY",dash_po."Company_cn",dash_po."R
        (SELECT "单一来源采购理由" FROM fct_prpo f WHERE f."表单编号"=dash_po."No."),
        COALESCE(mx."豁免单一来源的理由", f."豁免单一来源的理由",
                 ms."单一来源采购理由", f."单一来源采购理由"),
-       fc."业务类别1", fc."业务类别2", fc."业务类别3", fc."部门类别"
+       fc."业务子类别", fc."保险类别", fc."是否内部采购", fc."业务类别", fc."是否厂家采购",
+       CASE WHEN EXISTS (SELECT 1 FROM dim_company_map m
+              WHERE UPPER(TRIM(COALESCE(m."Closed",""))) IN ('YES','是','1','TRUE') AND
+              SUBSTR(m."Company", INSTR(m."Company",'-')+1) =
+              CASE WHEN INSTR(dash_po."Supplier_cn",'-')>0 THEN
+                   SUBSTR(dash_po."Supplier_cn", 1, INSTR(dash_po."Supplier_cn",'-')-1)
+                   ELSE dash_po."Supplier_cn" END) THEN '是' ELSE '否' END
 FROM dash_po
 LEFT JOIN dim_fc_category fc ON fc."prpo单号" = dash_po."No."
 LEFT JOIN fct_prpo f ON f."表单编号" = dash_po."No."
@@ -93,7 +99,7 @@ def build_rows(con):
     for row in con.execute(ROW_SQL):
         (no, date, fy, company, region, city, brand, dept, category, sub,
          expense, method, note, supplier, amount, days, budget, level, po_paid,
-         exc, ssr, reason, cat1, cat2, cat3, deptcat) = row
+         exc, ssr, reason, cat1, cat2, cat3, deptcat, oemp, closed) = row
         note = (note or "").strip()
         if sub:
             sub = submap.get(sub, sub)
@@ -101,7 +107,7 @@ def build_rows(con):
                 expense, method, note[:NOTE_LIMIT] or None,
                 supplier, amount, days, budget, level, po_paid,
                 cal.get(date), exc, ssr, reason,
-                cat1 or "", cat2 or "", cat3 or "", deptcat or ""]
+                cat1 or "", cat2 or "", cat3 or "", deptcat or "", oemp or "", closed or "否"]
         data.append(vals)
 
     # 字典编码：字符串列去重后存索引，体积约为裸 JSON 的 1/4

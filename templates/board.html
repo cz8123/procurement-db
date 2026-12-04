@@ -150,7 +150,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
   <section class="card g7">
     <div class="card-h">
-      <h2 id="pTitle">Category Spend (Pareto)</h2>
+      <h2 id="pTitle">Business Category Spend (Pareto)</h2>
       <div class="card-tools">
         <button class="spec-btn" data-spec="pareto" title="View calculation logic">?</button>
         <span class="hint">Bars = spend · line = cumulative %</span>
@@ -191,11 +191,11 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
   <section class="card g6" id="catCard">
     <div class="card-h">
-      <h2>Category Details <span class="card-note">· click a row to cross-filter</span></h2>
+      <h2>Category Details <span class="card-note">· dept → business category 1 · click a row to cross-filter</span></h2>
       <div class="card-tools">
-        <input id="catQ" class="mini-inp" type="search" placeholder="Search category" title="Filter categories by name">
+        <input id="catQ" class="mini-inp" type="search" placeholder="Search dept or category 1" title="Filter by department or business category 1">
         <button class="spec-btn" data-spec="catdetail" title="View calculation logic">?</button>
-                <button type="button" class="v-ico v-back" data-clear="category" data-drill="up" hidden aria-label="Drill up" title="Drill up">
+        <button type="button" class="v-ico v-back" data-clear="cat1" data-drill="up" hidden aria-label="Drill up" title="Drill up">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
@@ -213,21 +213,12 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
              aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
       </div>
     </div>
-    <div class="xbar" id="catXbar">
-      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
-         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3-3.2"/>
-      </svg>
-      <button type="button" class="xbtn" data-xall="1">Expand all</button>
-      <i class="xsep"></i>
-      <button type="button" class="xbtn" data-xall="0">Collapse all</button>
-    </div>
     <div class="cd-wrap" id="chCat"></div>
   </section>
 
   <section class="card g6" id="heatCard">
     <div class="card-h">
-      <h2>Top 10 Suppliers × Category</h2>
+      <h2>Top 10 Suppliers × Business Category</h2>
       <div class="card-tools">
         <button class="spec-btn" data-spec="heat" title="View calculation logic">?</button>
         <span class="hint">Cell shading = spend</span>
@@ -248,6 +239,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
        Detail 自己的日期/列筛选另在卡片头显示。放在滚动容器外、卡片之上。 -->
   <div class="dt-fbar" id="dtFbar">
     <span class="dt-fbar-t">当前筛选</span>
+    <div class="dt-toggles" id="dtToggles"></div>
     <div class="chips" id="dtChips"></div>
     <span class="dt-fbar-empty" id="dtFbarEmpty">全部数据（未设置筛选）</span>
   </div>
@@ -357,7 +349,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
         <div class="geo-legend" id="geoLegend"></div>
       </div>
       <div class="geo-yoy">
-        <div class="geo-yoy-h"><h3>Category Amount YoY Variance</h3><span id="geoYoyNote"></span></div>
+        <div class="geo-yoy-h"><h3>Business Category Amount YoY Variance</h3><span id="geoYoyNote"></span></div>
         <div class="geo-tbl-wrap">
           <table class="geo-tbl" id="geoTbl"><thead></thead><tbody></tbody></table>
         </div>

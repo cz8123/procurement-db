@@ -1,0 +1,231 @@
+{
+  "method": "确定性哈希切分(单号 sha256 mod 5==0 为 holdout)",
+  "n_train": 11488,
+  "n_holdout": 2890,
+  "targets": {
+    "业务类别1": {
+      "truth_rows": 2890,
+      "coverage": 0.9993,
+      "accuracy": 0.741,
+      "accuracy_on_all_truth": 0.7405,
+      "baseline_accuracy": 0.1588,
+      "baseline_label": "市场活动",
+      "baseline_support": 1684,
+      "lift": 0.5817,
+      "avg_confidence_pct": 94.24,
+      "top_confusions": [
+        {
+          "truth": "车间耗材",
+          "pred": "脚垫",
+          "n": 45
+        },
+        {
+          "truth": "行李箱，抱枕，背包",
+          "pred": "脚垫",
+          "n": 43
+        },
+        {
+          "truth": "车膜",
+          "pred": "脚垫",
+          "n": 37
+        },
+        {
+          "truth": "踏板",
+          "pred": "座椅改装",
+          "n": 34
+        },
+        {
+          "truth": "拖车",
+          "pred": "洗美",
+          "n": 23
+        }
+      ],
+      "calibration": [
+        {
+          "bucket": "0-10%",
+          "n": 1,
+          "accuracy": 0.0
+        },
+        {
+          "bucket": "10-20%",
+          "n": 5,
+          "accuracy": 0.0
+        },
+        {
+          "bucket": "20-30%",
+          "n": 4,
+          "accuracy": 0.5
+        },
+        {
+          "bucket": "30-40%",
+          "n": 9,
+          "accuracy": 0.1111
+        },
+        {
+          "bucket": "40-50%",
+          "n": 6,
+          "accuracy": 0.3333
+        },
+        {
+          "bucket": "50-60%",
+          "n": 4,
+          "accuracy": 0.25
+        },
+        {
+          "bucket": "60-70%",
+          "n": 10,
+          "accuracy": 0.2
+        },
+        {
+          "bucket": "70-80%",
+          "n": 1,
+          "accuracy": 0.0
+        },
+        {
+          "bucket": "80-90%",
+          "n": 9,
+          "accuracy": 0.6667
+        },
+        {
+          "bucket": "90-100%",
+          "n": 2839,
+          "accuracy": 0.7489
+        }
+      ]
+    },
+    "业务类别2": {
+      "truth_rows": 246,
+      "coverage": 1.0,
+      "accuracy": 1.0,
+      "accuracy_on_all_truth": 1.0,
+      "baseline_accuracy": 0.878,
+      "baseline_label": "赠送",
+      "baseline_support": 841,
+      "lift": 0.122,
+      "avg_confidence_pct": 99.98,
+      "top_confusions": [],
+      "calibration": [
+        {
+          "bucket": "90-100%",
+          "n": 1,
+          "accuracy": 1.0
+        },
+        {
+          "bucket": "100-110%",
+          "n": 245,
+          "accuracy": 1.0
+        }
+      ]
+    },
+    "业务类别3": {
+      "truth_rows": 7,
+      "coverage": 1.0,
+      "accuracy": 1.0,
+      "accuracy_on_all_truth": 1.0,
+      "baseline_accuracy": 1.0,
+      "baseline_label": "内部采购",
+      "baseline_support": 22,
+      "lift": 0.0,
+      "avg_confidence_pct": 100.0,
+      "top_confusions": [],
+      "calibration": [
+        {
+          "bucket": "100-110%",
+          "n": 7,
+          "accuracy": 1.0
+        }
+      ],
+      "note": "业务类别3 仅由确定性规则写入、无 kNN 兜底；coverage=规则命中率。未命中说明供应商名未精确落入 company_map 或关键词规则，属规则覆盖缺口，应补规则/公司映射而非调 kNN。此目标的 lift 不与 kNN 目标同口径比较。"
+    },
+    "部门类别": {
+      "truth_rows": 2890,
+      "coverage": 0.9993,
+      "accuracy": 0.8148,
+      "accuracy_on_all_truth": 0.8142,
+      "baseline_accuracy": 0.2754,
+      "baseline_label": "附件",
+      "baseline_support": 3052,
+      "lift": 0.5388,
+      "avg_confidence_pct": 94.63,
+      "top_confusions": [
+        {
+          "truth": "售后",
+          "pred": "附件",
+          "n": 132
+        },
+        {
+          "truth": "行政",
+          "pred": "售后",
+          "n": 55
+        },
+        {
+          "truth": "DT",
+          "pred": "售后",
+          "n": 37
+        },
+        {
+          "truth": "售后",
+          "pred": "销售",
+          "n": 34
+        },
+        {
+          "truth": "销售",
+          "pred": "附件",
+          "n": 21
+        }
+      ],
+      "calibration": [
+        {
+          "bucket": "0-10%",
+          "n": 1,
+          "accuracy": 1.0
+        },
+        {
+          "bucket": "20-30%",
+          "n": 2,
+          "accuracy": 1.0
+        },
+        {
+          "bucket": "30-40%",
+          "n": 3,
+          "accuracy": 0.3333
+        },
+        {
+          "bucket": "40-50%",
+          "n": 4,
+          "accuracy": 0.0
+        },
+        {
+          "bucket": "50-60%",
+          "n": 6,
+          "accuracy": 1.0
+        },
+        {
+          "bucket": "60-70%",
+          "n": 3,
+          "accuracy": 0.3333
+        },
+        {
+          "bucket": "70-80%",
+          "n": 4,
+          "accuracy": 0.5
+        },
+        {
+          "bucket": "80-90%",
+          "n": 5,
+          "accuracy": 0.8
+        },
+        {
+          "bucket": "90-100%",
+          "n": 2860,
+          "accuracy": 0.8168
+        }
+      ]
+    }
+  },
+  "known_limitations": [
+    "匹配度是 kNN 相对排序分（min(0.95) 封顶），不是概率校准值；高置信桶准确率仍可能显著低于其标称值，仅供参考排序，勿当业务承诺。",
+    "评估仅覆盖权威标注样本（匹配度1=样本/手动），推断行未作 ground truth，避免循环论证。",
+    "业务类别3 无 kNN 兜底，规则未覆盖即留空。"
+  ]
+}

@@ -128,7 +128,9 @@ async function waitFor(pg, fn, timeout, label) {
     chk('供应商数与库一致', k0.suppliers === fmtI(kv('suppliers').v), k0.suppliers);
     chk('门店 52', k0.stores === '52', k0.stores);
     chk('中位周期按天', /\bd$/.test(k0.days || ''), k0.days);
-    chk('帕累托 11 类', await count('#chPareto rect.pbar') === 11, await count('#chPareto rect.pbar'));
+    chk('帕累托柱数 = API 业务类别数',
+      await count('#chPareto rect.pbar') === LD.pareto.rows.length,
+      [await count('#chPareto rect.pbar'), LD.pareto.rows.length]);
     chk('环形 4 类', await count('#chDonut [data-exp]') === 4, await count('#chDonut [data-exp]'));
     const mdApi = await page.evaluate(async () => {
       const r = await fetch('/api/board/data?cur=RMB'); return (await r.json()).methodDonut.length;
@@ -195,6 +197,25 @@ async function waitFor(pg, fn, timeout, label) {
         JSON.stringify(snap.pareto.rows.map(r => [r.k, r.v, r.n, r.sup, r.share])) ===
         JSON.stringify(live.pareto.rows.map(r => [r.k, r.v, r.n, r.sup, r.share])),
         snap.pareto.rows.slice(0, 2));
+      const cdSnapRows = (snap.catdetail || { rows: [] }).rows;
+      const cdLiveRows = live.catdetail.rows;
+      const cdKey = r => [r.dept, r.k, r.v, r.n, r.sup, r.share];
+      const cdDiff = cdSnapRows.findIndex((r, i) => {
+        const b = cdLiveRows[i];
+        return !b || JSON.stringify(cdKey(r)) !== JSON.stringify(cdKey(b));
+      });
+      chk('部门→业务子类别明细一致（离线 vs 在线）',
+        cdSnapRows.length === cdLiveRows.length && cdDiff < 0,
+        cdDiff < 0 ? '' : { i: cdDiff, snap: cdSnapRows[cdDiff],
+          live: cdLiveRows[cdDiff], n: [cdSnapRows.length, cdLiveRows.length] });
+      const sd = (snap.catdetail || { deptTotals: [] }).deptTotals;
+      const ld = live.catdetail.deptTotals || [];
+      const dKey = r => [r.dept, r.v, r.n, r.sup, r.po_paid];
+      const dDiff = sd.findIndex((r, i) => !ld[i] ||
+        JSON.stringify(dKey(r)) !== JSON.stringify(dKey(ld[i])));
+      chk('部门小计一致（离线 vs 在线）',
+        sd.length === ld.length && dDiff < 0,
+        dDiff < 0 ? '' : { i: dDiff, snap: sd[dDiff], live: ld[dDiff] });
       chk('Top10 一致',
         JSON.stringify(snap.top.map(r => [r.k, r.v])) ===
         JSON.stringify(live.top.map(r => [r.k, r.v])),
@@ -225,32 +246,53 @@ async function waitFor(pg, fn, timeout, label) {
     console.log('=== 3.5 类别明细表（离线渲染） ===');
     const cdSnap = await page.evaluate(() =>
       fetch('/api/board/data?fy=FY2627&cur=RMB').then(r => r.json()));
-    const cdTop = cdSnap.pareto.rows[0];
+    const CDD = cdSnap.catdetail || { rows: [], deptTotals: [] };
+    const depts = CDD.deptTotals || [], d0 = depts[0] || {};
+    const kids = (CDD.rows || []).filter(r => r.dept === d0.dept);
     const cd = await page.evaluate(() => {
-      const rows = Array.from(document.querySelectorAll('#chCat .cd-row'));
+      const rows = Array.from(document.querySelectorAll('#chCat tr.cd-dept'));
       const total = document.querySelector('#chCat .cd-total');
+      const heads = [...document.querySelectorAll('#chCat thead th')].map(e => e.textContent.trim());
       return {
         n: rows.length,
-        /* 类别单元格里现在有行首 +/− 按钮，取 .cd-cat span 才是类别名 */
         first: rows[0] ? [
           (rows[0].querySelector('.cd-cat span') || {}).textContent || '',
           ...[...rows[0].children].slice(2).map(td => td.textContent.trim())
         ].join(' ') : '',
         bars: rows.map(r => parseFloat((r.querySelector('.cd-share i') || {}).style ?
           r.querySelector('.cd-share i').style.width : '0')),
-        total: total ? total.textContent.replace(/\s+/g, ' ').trim() : ''
+        total: total ? total.textContent.replace(/\s+/g, ' ').trim() : '',
+        heads: heads,
+        kidRows: document.querySelectorAll('#chCat .cd-row').length
       };
     });
-    chk('类别明细 11 行', cd.n === 11, cd.n);
+    chk('部门行数 = API 部门数', cd.n === depts.length, [cd.n, depts.length]);
+    chk('默认全折叠（无业务子类别 行）', cd.kidRows === 0, cd.kidRows);
     chk('类别明细有合计行', /Total/.test(cd.total), cd.total.slice(0, 40));
     chk('合计占比 100%', /100\.0%/.test(cd.total), cd.total.slice(0, 60));
-    chk('首行与在线数据一致（类别/供应商数/单据数）',
-      cd.first.indexOf(cdTop.k) === 0 &&
-      cd.first.indexOf(String(cdTop.sup)) > 0 &&
-      cd.first.indexOf(String(cdTop.n)) > 0,
-      [cd.first, cdTop.k, cdTop.sup, cdTop.n]);
+    chk('首部门与在线数据一致（部门/供应商数/单据数）',
+      cd.first.indexOf(d0.dept) === 0 &&
+      cd.first.indexOf(String(d0.sup)) > 0 &&
+      cd.first.indexOf(fmtI(d0.n)) > 0,
+      [cd.first, d0.dept, d0.sup, d0.n]);
+    chk('类别明细是七列两层表',
+      cd.heads.length === 7 && cd.heads[0] === 'Business Category' &&
+      cd.heads[1] === 'Business Sub-category', cd.heads);
     chk('条形宽度随金额递减',
       cd.bars.every((w, i) => i === 0 || w <= cd.bars[i - 1] + 0.01), cd.bars.slice(0, 5));
+    await page.evaluate(() => document.querySelector('#chCat .cd-tog[data-dept]').click());
+    await waitFor(page, () => document.querySelectorAll('#chCat .cd-row').length > 0,
+      5000, 'offline dept expand');
+    const cdKidN = await page.evaluate(() => document.querySelectorAll('#chCat .cd-row').length);
+    chk('展开后行数 = 该部门业务子类别数', cdKidN === kids.length,
+      [cdKidN, kids.length, d0.dept]);
+    const cdKid = await page.evaluate(() => {
+      const tds = [...document.querySelector('#chCat .cd-row').children];
+      return { k: tds[1].textContent.trim(), sup: tds[2].textContent.trim(), n: tds[3].textContent.trim() };
+    });
+    chk('展开后业务子类别 行与在线一致',
+      cdKid.k === kids[0].k && cdKid.sup === String(kids[0].sup) &&
+      cdKid.n === String(kids[0].n), [cdKid, kids[0]]);
 
     console.log('=== 4. 交互：筛选 / 财年 / 抽屉 ===');
     await page.evaluate(() => document.querySelector('.spec-btn[data-spec="filter_brand"]').click());
@@ -272,9 +314,14 @@ async function waitFor(pg, fn, timeout, label) {
     chk('重置回到全量', (await num('.kpi[data-k=amount] .k-val')) === AMT0);
 
     await page.select('#fySel', 'FY2526');
-    await waitFor(page, () => /698/.test(document.querySelector('.kpi[data-k=amount] .k-val').textContent),
+    await waitFor(page, () =>
+      document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       9000, '切财年');
-    chk('切 FY2526 金额变化', /698/.test(await num('.kpi[data-k=amount] .k-val')));
+    const fy26 = await page.evaluate(() =>
+      fetch('/api/board/data?fy=FY2526').then(r => r.json()));
+    chk('切 FY2526 金额变化',
+      (await num('.kpi[data-k=amount] .k-val')) === fmtM(fy26.kpi[0].v),
+      [await num('.kpi[data-k=amount] .k-val'), fmtM(fy26.kpi[0].v)]);
     await page.select('#fySel', 'FY2627');
     await waitFor(page, () => document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0,
       9000, '切回');
@@ -339,13 +386,14 @@ async function waitFor(pg, fn, timeout, label) {
                     ellipsis: getComputedStyle(td).textOverflow,
                     hasTipBox: !!document.querySelector('#dtTip') } : null;
     });
-    chk('离线 Detail 14 列：业务类别1/2/3 + 部门类别取代 FY/Category/Sub',
-      dtOff.length === 14 && dtOff[1].indexOf('City') === 0 &&
-      dtOff[3].indexOf('Business Cat 1') === 0 && dtOff[4].indexOf('Business Cat 2') === 0 &&
-      dtOff[5].indexOf('Business Cat 3') === 0 && dtOff[6].indexOf('Dept Category') === 0 &&
-      dtOff[7].indexOf('Supplier') === 0 && dtOff[8].indexOf('Method') === 0 &&
-      dtOff[9].indexOf('Reason') === 0 && dtOff[10].indexOf('Note') === 0 &&
-      dtOff[11].indexOf('Date') === 0, dtOff);
+    chk('离线 Detail 16 列：Category/Sub-Category 恢复 + 业务子类别/2/3 + 业务类别',
+      dtOff.length === 16 && dtOff[1].indexOf('City') === 0 &&
+      dtOff[3].indexOf('Category') === 0 && dtOff[4].indexOf('Sub-Category') === 0 &&
+      dtOff[5].indexOf('Business Sub-category') === 0 && dtOff[6].indexOf('Insurance Category') === 0 &&
+      dtOff[7].indexOf('Internal Purchase') === 0 && dtOff[8].indexOf('Business Category') === 0 &&
+      dtOff[9].indexOf('Supplier') === 0 && dtOff[10].indexOf('Method') === 0 &&
+      dtOff[11].indexOf('Reason') === 0 && dtOff[12].indexOf('Note') === 0 &&
+      dtOff[13].indexOf('Date') === 0, dtOff);
     chk('离线说明也是单行 + 省略号 + data-tip（悬停浮窗同构）',
       !!noteOff && noteOff.ellipsis === 'ellipsis' && noteOff.hasTipBox &&
       noteOff.text.length > 0 && noteOff.tip.length > 0, noteOff);
@@ -354,16 +402,18 @@ async function waitFor(pg, fn, timeout, label) {
       const cells = cityRow ? [...cityRow.children].map(t => t.textContent.trim()) : [];
       const child = document.querySelector('#dtTbl tr.dt-child');
       const cc = child ? [...child.children].map(t => t.textContent.trim()) : [];
-      return { city: cells.slice(0, 3), child: cc.slice(0, 5),
-               ok: !!cells[1] && /subtotal/.test(cells[2] || '') && cc.length === 14 };
+      return { city: cells.slice(0, 3), child: cc.slice(0, 6),
+               ok: !!cells[1] && /subtotal/.test(cells[2] || '') && cc.length === 16 };
     });
-    chk('离线 City：城市分组行带小计、明细行 14 列', offCity.ok, offCity);
+    chk('离线 City：城市分组行带小计、明细行 16 列', offCity.ok, offCity);
     const offCat = await page.evaluate(() => {
       const tr = document.querySelector('#dtTbl tr.dt-child');
-      const cell = tr ? tr.children[3] : null;
-      return { v: cell ? cell.textContent.trim() : '', n: document.querySelectorAll('#dtTbl tr.dt-child').length };
+      const cells = tr ? [...tr.children].map(td => td.textContent.trim()) : [];
+      return { category: cells[3] || '', sub: cells[4] || '', cat1: cells[5] || '',
+               n: document.querySelectorAll('#dtTbl tr.dt-child').length };
     });
-    chk('离线明细行业务类别1 列有值（第 4 格）', offCat.v.length > 0, offCat);
+    chk('离线明细行 Category / Sub-Category / 业务子类别 都有值',
+      offCat.category.length > 0 && offCat.sub.length > 0 && offCat.cat1.length > 0, offCat);
 
     console.log('=== 5c. 离线：理由收在 Method 下拉的第二段（同 Region→Company） ===');
     await page.click('.pg-tab[data-page=overview]');

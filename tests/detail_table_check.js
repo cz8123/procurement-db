@@ -55,11 +55,11 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       width: Math.round(th.getBoundingClientRect().width)
     })));
     console.log('    ' + JSON.stringify(head.map(h => [h.text, h.width])));
-    chk('十四列：业务类别1/2/3 + 部门类别取代 FY/Category/Sub-Category',
-      head.length === 14 &&
-      ['Region', 'City', 'Company', 'Business Cat 1', 'Business Cat 2', 'Business Cat 3',
-       'Dept Category', 'Supplier', 'Method', 'Reason', 'Note', 'Date',
-       'PRPO Amount (RMB)', 'PO Paid (RMB)']
+    chk('十六列：Category/Sub-Category 恢复，并保留业务子类别/2/3 + 业务类别',
+      head.length === 16 &&
+      ['Region', 'City', 'Company', 'Category', 'Sub-Category', 'Business Sub-category',
+       'Insurance Category', 'Internal Purchase', 'Business Category', 'Supplier', 'Method',
+       'Reason', 'Note', 'Date', 'PRPO Amount (RMB)', 'PO Paid (RMB)']
         .every((t, i) => head[i].text.indexOf(t) === 0), head);
     /* 日期列：ISO 文本（此刻表格默认全折叠，直接查 API 更干净） */
     const dCol = await page.evaluate(async () => {
@@ -83,7 +83,7 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     chk('City 列有值、公司→城市 1:1、companyTotals 带城市、cityTotals 齐全、columns 顺序',
       cityApi.n > 5 && cityApi.blank === 0 && cityApi.coCity &&
       cityApi.columns === 1 && cityApi.cityTotals > 5, cityApi);
-    /* 业务类别1/2/3 + 部门类别：来自 dim_fc_category，可按取值筛选 */
+    /* Category/Sub-Category 恢复 + 业务子类别/2/3 + 业务类别：都可按取值筛选 */
     const catApi = await page.evaluate(async () => {
       const j = await (await fetch('/api/board/detail?sort=amount&dir=desc')).json();
       const keys = ['cat1', 'cat2', 'cat3', 'deptcat'];
@@ -97,26 +97,38 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
           colIdx: j.columns.indexOf(k)
         };
       }
-      out.noOld = ['fy', 'category', 'sub'].every(k => j.columns.indexOf(k) < 0);
+      out.old = {};
+      for (const k of ['category', 'sub']) {
+        const vs = await (await fetch('/api/board/detail/values?col=' + k)).json();
+        out.old[k] = {
+          nonempty: j.rows.filter(r => !!r[k]).length,
+          opts: (Array.isArray(vs) ? vs : []).length,
+          colIdx: j.columns.indexOf(k)
+        };
+      }
+      out.noFy = j.columns.indexOf('fy') < 0;
       return out;
     });
-    chk('业务类别1/2/3 + 部门类别有值、可取值筛选，旧列 FY/Category/Sub 已移除',
-      catApi.noOld &&
+    chk('Category/Sub-Category 恢复且有值；业务子类别/2/3 + 业务类别可筛选，FY 仍不显示',
+      catApi.noFy &&
+      catApi.old.category.nonempty > 0 && catApi.old.sub.nonempty > 0 &&
+      catApi.old.category.opts > 0 && catApi.old.sub.opts > 0 &&
+      catApi.old.category.colIdx === 3 && catApi.old.sub.colIdx === 4 &&
       catApi.cat1.nonempty > 0 && catApi.cat2.nonempty > 0 &&
       catApi.cat3.nonempty > 0 && catApi.deptcat.nonempty > 0 &&
       ['cat1', 'cat2', 'cat3', 'deptcat'].every((k, i) =>
-        catApi[k].colIdx === 3 + i &&
+        catApi[k].colIdx === 5 + i &&
         JSON.stringify(catApi[k].vals) === JSON.stringify(catApi[k].opts)), catApi);
     /* 表头短名后 1600 视口下全部完整显示，不再出现省略号截断 */
     const clipped = await page.evaluate(() =>
       [...document.querySelectorAll('#dtTbl thead .dt-sort')]
         .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent.trim()));
-    chk('14 个表头在 1600 视口下全部完整（无省略号截断）', clipped.length === 0, clipped);
+    chk('16 个表头在 1600 视口下全部完整（无省略号截断）', clipped.length === 0, clipped);
     chk('每个表头都有排序与筛选入口', head.every(h => h.sort && h.funnel), head);
     /* 11-26：筛选入口从一枚淡到看不见的 ▾ 字形换成 18px 描边方块 + 矢量漏斗 */
     chk('筛选入口是 18px 描边按钮 + 矢量漏斗图标', await page.evaluate(() => {
       const a = [...document.querySelectorAll('#dtTbl thead .dt-funnel')];
-      return a.length === 14 && a.every(b => {
+      return a.length === 16 && a.every(b => {
         const r = b.getBoundingClientRect();
         return !!b.querySelector('svg') && Math.round(r.width) === 18 &&
           Math.round(r.height) === 18 && b.textContent.trim() === '';
@@ -130,8 +142,8 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     console.log('    ' + JSON.stringify(shown) + ' api total=' + base.total);
     chk('行数与 API 一致', metaNum(shown.meta) === base.total, shown);
     chk('合计 = 筛选全集（不是当前页）',
-      Math.abs(num(shown.footCells[12]) - base.sums.amount) < 0.05 &&
-      Math.abs(num(shown.footCells[13]) - base.sums.paid) < 0.05,
+      Math.abs(num(shown.footCells[14]) - base.sums.amount) < 0.05 &&
+      Math.abs(num(shown.footCells[15]) - base.sums.paid) < 0.05,
       { foot: shown.footCells, sums: base.sums });
 
     console.log('=== 1b. 四级树默认全折叠 ===');
@@ -205,12 +217,15 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       cats: document.querySelectorAll('#dtTbl tbody tr.dt-catgroup').length,
       children: document.querySelectorAll('#dtTbl tbody tr.dt-child').length,
       tdCount: document.querySelector('#dtTbl tr.dt-child').querySelectorAll('td').length,
-      cat1: document.querySelector('#dtTbl tr.dt-child td:nth-child(4)').textContent.trim()
+      category: document.querySelector('#dtTbl tr.dt-child td:nth-child(4)').textContent.trim(),
+      sub: document.querySelector('#dtTbl tr.dt-child td:nth-child(5)').textContent.trim(),
+      cat1: document.querySelector('#dtTbl tr.dt-child td:nth-child(6)').textContent.trim()
     }));
     console.log('    ' + JSON.stringify(lvl3) + ' expect children=' + (coRow && coRow.n));
-    chk('展开公司直接出明细行（无类目层），条数=公司单数，明细 14 列',
+    chk('展开公司直接出明细行（无类目层），条数=公司单数，明细 16 列',
       lvl3.glyph === '−' && lvl3.cats === 0 &&
-      lvl3.children === (coRow ? coRow.n : -1) && lvl3.tdCount === 14 && lvl3.cat1.length > 0, lvl3);
+      lvl3.children === (coRow ? coRow.n : -1) && lvl3.tdCount === 16 &&
+      lvl3.category.length > 0 && lvl3.sub.length > 0 && lvl3.cat1.length > 0, lvl3);
     await page.click('#dtTbl tr.dt-company .dt-toggle');
     await sleep(200);
     chk('再点公司 + 收起明细行', await page.evaluate(() =>
@@ -297,7 +312,7 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       };
     });
     console.log('    ' + JSON.stringify(noteCell));
-    chk('明细行有说明列（第 11 列，Reason 与 Date 之间）', !!noteCell && noteCell.idx === 10, noteCell);
+    chk('明细行有说明列（第 13 列，Reason 与 Date 之间）', !!noteCell && noteCell.idx === 12, noteCell);
     chk('说明单行 + 省略号（不会被长文本撑开）', !!noteCell &&
       noteCell.ellipsis === 'ellipsis' && noteCell.nowrap === 'nowrap', noteCell);
     chk('data-tip 给全文（长于可见文字）', !!noteCell &&
@@ -381,9 +396,12 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     await sleep(350);
     console.log('=== 2. 排序 ===');
     await page.evaluate(() => document.querySelector('#dtTbl thead [data-sort="company"]').click());
-    await waitFor(page, () => document.querySelector('[data-sort="company"] .dt-arrow').textContent === '↑', 8000, 'sort asc');
+    await waitFor(page, () => {
+      const a = document.querySelector('[data-sort="company"] .dt-arrow');
+      return !!a && a.textContent === '↑';
+    }, 8000, 'sort asc');
     const sorted = await page.evaluate(() => ({
-      arrow: document.querySelector('[data-sort="company"] .dt-arrow').textContent,
+      arrow: (document.querySelector('[data-sort="company"] .dt-arrow') || {}).textContent || '',
       first: document.querySelector('#dtTbl tr.dt-group td').textContent.trim()
     }));
     console.log('    ' + JSON.stringify(sorted));
@@ -391,15 +409,15 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       document.querySelectorAll('#dtTbl tbody tr.dt-child').length === 0), sorted);
 
     console.log('=== 3. 文本列筛选（取值 + 搜索）===');
-    /* 部门类别列：与 Region 同一套取值勾选面板 */
+    /* 业务类别列：与 Region 同一套取值勾选面板 */
     await page.click('#dtTbl thead .dt-funnel[data-col="deptcat"]');
     await waitFor(page, () => document.querySelectorAll('#dtPop .dt-list label').length > 0, 8000, 'deptcat values');
     const subPop = await page.evaluate(() => ({
       n: document.querySelectorAll('#dtPop .dt-list label').length,
       head: document.querySelector('#dtPop .dt-pt').textContent
     }));
-    chk('部门类别列头有取值面板（可勾选，不是只搜索）',
-      subPop.n > 0 && /Dept Category · filter/.test(subPop.head), subPop);
+    chk('业务类别列头有取值面板（可勾选，不是只搜索）',
+      subPop.n > 0 && /Business Category · filter/.test(subPop.head), subPop);
     await page.click('#dtMeta');
     await sleep(200);
     await page.click('#dtTbl thead .dt-funnel[data-col="region"]');
@@ -500,7 +518,7 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     await page.click('#dtTbl tr.dt-company .dt-toggle');
     await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-child').length > 0, 8000, 'range rows');
     chk('筛选后明细金额均 ≥ 下限', await page.evaluate(() =>
-      [...document.querySelectorAll('#dtTbl tr.dt-child td:nth-child(13)')]
+      [...document.querySelectorAll('#dtTbl tr.dt-child td:nth-child(15)')]
         .every(e => Number(String(e.textContent).replace(/[^\d.-]/g, '')) >= 1000000)));
     await page.click('#dtReset');
     await waitFor(page, t => Number(document.getElementById('dtMeta').textContent.split(' ')[0].replace(/,/g, '')) === t,
@@ -550,10 +568,10 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     /* 点固定栏里的 × 清日期，不该动全局筛选 */
     await page.click('#dtChips button[data-k=dtrange]');
     await waitFor(page, () => !document.querySelector('#dtChips button[data-k=dtrange]') &&
-      document.getElementById('dtFbarEmpty').hidden === false, 8000, 'dt date chip clear');
-    chk('固定栏 × 清除日期后回落到「全部数据」', await page.evaluate(() =>
+      document.getElementById('dtFbarEmpty').hidden === true, 8000, 'dt date chip clear');
+    chk('固定栏 × 清除日期但保留全局筛选', await page.evaluate(() =>
       !document.getElementById('dtFrom').value && !document.getElementById('dtTo').value &&
-      !document.getElementById('dtFbarEmpty').hidden));
+      document.getElementById('dtFbarEmpty').hidden));
 
     const xyr = await page.evaluate(async () => {
       const a = await (await fetch('/api/board/detail?dateFrom=2026-03-01&dateTo=2026-09-30')).json();
@@ -572,13 +590,18 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
     chk('日期框可选范围是全库（不受财年限制）',
       bounds.min === bounds.gFrom && bounds.max === bounds.gTo, bounds);
 
-    const crossWant = await page.evaluate(async () => {
-      const f = document.getElementById('dtFrom'), t = document.getElementById('dtTo');
+    /* 两次 change 之间留一拍：连发会被 loadDetail 的 pending/queued 合并成一次请求 */
+    await page.evaluate(() => {
+      const f = document.getElementById('dtFrom');
       f.value = '2025-03-01'; f.dispatchEvent(new Event('change', { bubbles: true }));
-      t.value = '2026-09-30'; t.dispatchEvent(new Event('change', { bubbles: true }));
-      const j = await (await fetch('/api/board/detail?dateFrom=2025-03-01&dateTo=2026-09-30')).json();
-      return j.total;
     });
+    await sleep(350);
+    await page.evaluate(() => {
+      const t = document.getElementById('dtTo');
+      t.value = '2026-09-30'; t.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const crossWant = await page.evaluate(async () =>
+      (await (await fetch('/api/board/detail?dateFrom=2025-03-01&dateTo=2026-09-30')).json()).total);
     await waitFor(page, n => Number(document.getElementById('dtMeta')
       .textContent.split(' ')[0].replace(/,/g, '')) === n,
       12000, 'cross fy range', crossWant).catch(() => {});
@@ -630,13 +653,49 @@ const metaNum = s => Number(String(s).split(' ')[0].replace(/,/g, ''));
       const r = await fetch('/api/board/detail?sort=region&dir=asc'); return (await r.json()).regionTotals[0].amount;
     });
     await page.click('#curSeg button[data-cur="RM"]');
-    await waitFor(page, () => document.querySelector('#dtTbl thead th:nth-child(13)').textContent.indexOf('(RM)') >= 0,
+    await waitFor(page, () => document.querySelector('#dtTbl thead th:nth-child(15)').textContent.indexOf('(RM)') >= 0,
       8000, 'currency RM');
     const rmFirst = await page.evaluate(async () => {
       const r = await fetch('/api/board/detail?sort=region&dir=asc&cur=RM'); return (await r.json()).regionTotals[0].amount;
     });
     console.log('    RMB ' + rmbFirst + ' -> RM ' + rmFirst);
     chk('币种切换同步刷新 Detail（RMB/1.5）', Math.abs(rmFirst - rmbFirst / 1.5) < 0.05, { rmbFirst, rmFirst });
+
+    console.log('=== Detail 独立药丸：默认 No、不与 Overview 联动 ===');
+    const ovPill = await page.evaluate(() => ({
+      label: document.querySelector('#fbar .pill-toggle[data-tgl=internal] .pt-label').textContent,
+      trackW: Math.round(document.querySelector('#dtToggles .pill-toggle .pt-track').getBoundingClientRect().width)
+    }));
+    const dtPills = await page.evaluate(() =>
+      [...document.querySelectorAll('#dtToggles .pill-toggle')].map(b => ({
+        k: b.dataset.dtgl, label: b.querySelector('.pt-label').textContent
+      })));
+    chk('Detail 有三枚独立药丸且默认 No',
+      dtPills.length === 3 && dtPills[0].k === 'internal' &&
+      dtPills[1].k === 'oemp' && dtPills[2].k === 'closed' &&
+      dtPills.every(x => x.label === 'No'), dtPills);
+    chk('药丸轨道加长到 48px', ovPill.trackW === 48, ovPill.trackW);
+    const dtMeta0 = await page.evaluate(() => document.getElementById('dtMeta').textContent.trim());
+    await page.evaluate(() =>
+      document.querySelector('#dtToggles .pill-toggle[data-dtgl=internal]').click());
+    await waitFor(page, () =>
+      document.querySelector('#dtToggles .pill-toggle[data-dtgl=internal] .pt-label').textContent === 'Yes',
+      8000, 'dt internal yes');
+    await sleep(1800);
+    const dtMeta1 = await page.evaluate(() => document.getElementById('dtMeta').textContent.trim());
+    chk('Detail 药丸切换后明细数据变化', dtMeta1 !== dtMeta0, [dtMeta0, dtMeta1]);
+    const ovLabel = await page.evaluate(() =>
+      document.querySelector('#fbar .pill-toggle[data-tgl=internal] .pt-label').textContent);
+    chk('Overview 药丸不联动', ovLabel === 'No', ovLabel);
+    await page.evaluate(() => document.querySelector('.pg-tab[data-page=overview]').click());
+    await sleep(600);
+    chk('切回 Overview 后药丸仍 No', await page.evaluate(() =>
+      document.querySelector('#fbar .pill-toggle[data-tgl=internal] .pt-label').textContent === 'No'));
+    await page.evaluate(() => document.querySelector('.pg-tab[data-page=detail]').click());
+    await sleep(400);
+    await page.evaluate(() =>
+      document.querySelector('#dtToggles .pill-toggle[data-dtgl=internal]').click());
+    await sleep(700);
 
     chk('全程无 JS 报错', errs.length === 0, errs);
     console.log('\n' + (fail ? 'FAILED ' + fail + ' / ' : 'ALL PASS ') + pass);

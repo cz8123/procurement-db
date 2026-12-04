@@ -24,10 +24,11 @@
   });
 
   var FILTER_KEYS = ['brand', 'category', 'sub', 'expense', 'level', 'region',
-                     'company', 'method', 'supplier'];
+                     'company', 'method', 'supplier', 'cat1', 'internal', 'oemp', 'closed'];
 
   function readFilters(sp) {
-    var o = {};
+    /* 默认排除内部采购 / 厂家采购：不传参时与其它视图一样按「否」筛选 */
+    var o = { internal: ['否'], oemp: ['否'], closed: ['否'] };
     FILTER_KEYS.forEach(function (k) {
       var v = sp.getAll(k).filter(function (x) { return x !== '' && x != null; });
       if (v.length) o[k] = v;
@@ -39,9 +40,15 @@
     });
     return o;
   }
+  /* 全局 Category 筛选的口径是业务类别，离线行里对应 deptcat（不是采购类别 category） */
+  var FILTER_FIELD = { category: 'deptcat', exempt_reason: 'exc', single_reason: 'ssr',
+                       internal: 'cat3', oemp: 'oemp' };
   function pass(r, f) {
+    /* Closed=是 的公司都是内部采购，跳过默认的 Internal=否 */
+    var closedOn = (f.closed || []).indexOf('是') >= 0;
     for (var k in f) {
-      var v = k === 'exempt_reason' ? r.exc : (k === 'single_reason' ? r.ssr : r[k]);
+      if (k === 'internal' && closedOn && f[k].indexOf('否') >= 0) continue;
+      var v = r[FILTER_FIELD[k] || k];
       if (f[k].indexOf(v) < 0) return false;
     }
     return true;
@@ -82,7 +89,7 @@
       if (r.poPaid != null) poPaid = (poPaid || 0) + r.poPaid;
       if (r.supplier != null) sup[r.supplier] = 1;
       if (r.company != null) store[r.company] = 1;
-      if (r.category != null) cat[r.category] = 1;
+      if (r.deptcat != null) cat[r.deptcat] = 1;
       if (r.days != null) days.push(r.days);
     }
     return {
@@ -128,7 +135,7 @@
   function paretoOf(list) {
     var m = {}, total = 0, sups = {}, subs = {};
     list.forEach(function (r) {
-      var k = r.category == null || r.category === '' ? 'Unassigned' : r.category;
+      var k = r.deptcat == null || r.deptcat === '' ? 'Unassigned' : r.deptcat;
       if (!m[k]) { m[k] = { k: k, v: 0, n: 0, po_paid: 0 }; sups[k] = {}; subs[k] = {}; }
       m[k].v += (r.amount || 0);
       m[k].po_paid += (r.poPaid || 0);
@@ -157,6 +164,45 @@
       r.po_paid = r2(m[r.k].po_paid);
     });
     return { rows: out, total: r2(total), subMap: subMap, subsMap: subsMap };
+  }
+
+  /* Category Details：业务类别 → 业务子类别，与帕累托的采购类别口径分离 */
+  function catdetailOf(list) {
+    var m = {}, dm = {}, total = 0, sups = {}, dsups = {};
+    list.forEach(function (r) {
+      var dp = r.deptcat == null || r.deptcat === '' ? 'Unassigned' : r.deptcat;
+      var k = r.cat1 == null || r.cat1 === '' ? 'Unassigned' : r.cat1;
+      var key = dp + '\u0001' + k;
+      if (!m[key]) { m[key] = { dept: dp, k: k, v: 0, n: 0, po_paid: 0 }; sups[key] = {}; }
+      if (!dm[dp]) { dm[dp] = { dept: dp, v: 0, n: 0, po_paid: 0 }; dsups[dp] = {}; }
+      var v = r.amount || 0, p = r.poPaid || 0;
+      m[key].v += v; m[key].po_paid += p;
+      dm[dp].v += v; dm[dp].po_paid += p;
+      if (r.no != null) { m[key].n++; dm[dp].n++; }
+      if (r.supplier != null) { sups[key][r.supplier] = 1; dsups[dp][r.supplier] = 1; }
+      total += v;
+    });
+    var depts = Object.keys(dm).map(function (k) { return dm[k]; })
+      .sort(function (a, b) { return b.v - a.v || (a.dept < b.dept ? -1 : 1); });
+    depts.forEach(function (t) {
+      t.sup = Object.keys(dsups[t.dept] || {}).length;
+      t.v = r2(t.v); t.po_paid = r2(t.po_paid);
+    });
+    var out = Object.keys(m).map(function (k) { return m[k]; })
+      .sort(function (a, b) {
+        return (a.dept < b.dept ? -1 : a.dept > b.dept ? 1 : 0) ||
+          b.v - a.v || (a.k < b.k ? -1 : 1);
+      });
+    var acc = 0;
+    out.forEach(function (r) {
+      acc += r.v;
+      r.sup = Object.keys(sups[r.dept + '\u0001' + r.k] || {}).length;
+      r.cum = total ? Math.round((acc / total) * 10000) / 10000 : null;
+      r.share = total ? Math.round((r.v / total) * 10000) / 10000 : null;
+      r.v = r2(r.v);
+      r.po_paid = r2(r.po_paid);
+    });
+    return { rows: out, deptTotals: depts, total: r2(total) };
   }
 
   function donutOf(list, field, blank) {
@@ -219,7 +265,7 @@
       if (!m[k]) m[k] = { k: k, v: 0, n: 0, cats: {} };
       m[k].v += (r.amount || 0);
       if (r.no != null) m[k].n++;
-      if (r.category != null) m[k].cats[r.category] = 1;
+      if (r.deptcat != null) m[k].cats[r.deptcat] = 1;
     });
     return Object.keys(m).map(function (k) {
       return { k: k, v: r2(m[k].v), n: m[k].n, cats: Object.keys(m[k].cats).length };
@@ -231,7 +277,7 @@
     var cell = {};
     list.forEach(function (r) {
       var s = r.supplier == null || r.supplier === '' ? 'Unassigned' : r.supplier;
-      var c = r.category == null || r.category === '' ? 'Unassigned' : r.category;
+      var c = r.deptcat == null || r.deptcat === '' ? 'Unassigned' : r.deptcat;
       if (top.indexOf(s) < 0 || cats.indexOf(c) < 0) return;
       cell[s + '\u0001' + c] = (cell[s + '\u0001' + c] || 0) + (r.amount || 0);
     });
@@ -304,6 +350,7 @@
     monthly.prev = prevLine.map(function (v) { return r2(v); });
 
     var pareto = paretoOf(list);
+    var catdetail = catdetailOf(list);
     var donut = donutOf(list);
     var methodDonut = donutOf(list, 'method', 'Unassigned');
     var top = topOf(list, 10);
@@ -315,7 +362,7 @@
       fy: fy, prevFy: prevFy, cur: cur, rate: rate,
       range: rg,
       status: { txn: k0.txn, suppliers: k0.suppliers, stores: k0.stores },
-      kpi: kpi, monthly: monthly, pareto: pareto, donut: donut, methodDonut: methodDonut,
+      kpi: kpi, monthly: monthly, pareto: pareto, catdetail: catdetail, donut: donut, methodDonut: methodDonut,
       top: top, heat: heat, palette: S.palette,
       params: { fy: fy, prevFy: prevFy, cur: cur, rate: rate, cpMethods: CP },
       spec: {}
@@ -587,14 +634,19 @@
 
   /* ---------- /api/board/detail + detail/values（Detail 大表格） ----------
      与在线接口同口径：财年 + 全局筛选 + 每列搜索/取值/区间，三级树全量行 + 全集合计。
-     离线已内嵌 46k 行（ROW_COLS 里有 region/company/cat1/cat2/cat3/deptcat/supplier/method/
-     amount/poPaid），所以这里只是本地复算，不需要额外数据。 */
-  var DETAIL_KEYS = ['region', 'city', 'company', 'cat1', 'cat2', 'cat3', 'deptcat',
-                     'supplier', 'method', 'reason', 'note', 'date'];
+     离线已内嵌 46k 行（ROW_COLS 里有 region/city/company/category/sub/cat1/cat2/cat3/
+     deptcat/supplier/method/amount/poPaid），所以这里只是本地复算，不需要额外数据。 */
+  var DETAIL_KEYS = ['region', 'city', 'company', 'category', 'sub', 'cat1', 'cat2', 'cat3',
+                     'deptcat', 'supplier', 'method', 'reason', 'note', 'date'];
 
   function detailPass(r, sp, fy, f, skip) {
     if (r.fy !== fy) return false;
-    for (var k in f) if (f[k].indexOf(r[k]) < 0) return false;
+    var closedOn = (f.closed || []).indexOf('是') >= 0;
+    for (var k in f) {
+      if (k === 'internal' && closedOn && f[k].indexOf('否') >= 0) continue;
+      var field = FILTER_FIELD[k] || k;
+      if (f[k].indexOf(r[field]) < 0) return false;
+    }
     for (var i = 0; i < DETAIL_KEYS.length; i++) {
       var key = DETAIL_KEYS[i];
       if (key === skip) continue;
@@ -633,6 +685,7 @@
     var sa = 0, sp_ = 0;
     list.forEach(function (r) { sa += r.amount || 0; sp_ += r.poPaid || 0; });
     var field = { region: 'region', company: 'company', city: 'city',
+                  category: 'category', sub: 'sub',
                   cat1: 'cat1', cat2: 'cat2', cat3: 'cat3', deptcat: 'deptcat',
                   supplier: 'supplier', method: 'method', note: 'note',
                   date: 'date', amount: 'amount', paid: 'poPaid' };
@@ -647,6 +700,7 @@
     var out = list.map(function (r) {
       return {
         region: r.region || '', city: r.city || '', company: r.company || '',
+        category: r.category || '', sub: r.sub || '',
         cat1: r.cat1 || '', cat2: r.cat2 || '', cat3: r.cat3 || '', deptcat: r.deptcat || '',
         supplier: r.supplier || '', method: r.method || '',
         note: r.note || '', date: r.date || '',

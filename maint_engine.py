@@ -23,10 +23,16 @@ import unicodedata
 
 import db_manager as db
 
-# 板块即目标业务类别字段：规则写入哪个字段由板块决定
-BOARDS = ("业务类别1", "业务类别2", "业务类别3")
-BOARD_LABELS = {"业务类别1": "业务类别1", "业务类别2": "业务类别2",
-                "业务类别3": "业务类别3"}
+# 板块即目标字段：规则写入哪个字段由板块决定（显式映射，不再靠「业务类别N」正则推断）
+FC_PAIRS = {
+    "业务子类别": "业务子类别匹配度",
+    "保险类别": "保险类别匹配度",
+    "是否内部采购": "是否内部采购匹配度",
+    "是否厂家采购": "是否厂家采购匹配度",
+    "业务类别": "业务类别匹配度",
+}
+BOARDS = ("业务子类别", "保险类别", "是否内部采购", "是否厂家采购")
+BOARD_LABELS = {b: b for b in BOARDS}
 
 # ---------------------------------------------------------------------------
 # 特征抽取：供应商关键字 + 说明核心采购内容（训练匹配的唯一来源）
@@ -193,7 +199,7 @@ def con_open():
 #   rule_json = {
 #     "when": {"field": "供应商名称|说明|部门", "op": "contains|eq|regex|in|not_contains",
 #              "value": "...", "value2": "..."},
-#     "then": {"业务类别1": "...", "业务类别2": "...", "业务类别3": "..."},
+#     "then": {"业务子类别": "...", "保险类别": "...", "是否内部采购": "是/否", "是否厂家采购": "是/否"},
 #     "note": "可选"
 #   }
 # ---------------------------------------------------------------------------
@@ -203,22 +209,25 @@ _RULE_OPS = {"contains", "not_contains", "eq", "neq", "regex", "in", "startswith
 
 
 def categories_of(con):
-    """从 dim_fc_category 的列名推断当前所有业务类别（业务类别1/2/3...），升序返回。"""
+    """返回当前可维护的板块字段（显式白名单，字段改名后不再用数字正则推断）。"""
     try:
-        cols = [r[1] for r in con.execute('PRAGMA table_info(dim_fc_category)')]
+        cols = {r[1] for r in con.execute('PRAGMA table_info(dim_fc_category)')}
     except Exception:
-        cols = []
-    cats = sorted({int(str(c).replace("业务类别", "")) for c in cols
-                   if str(c).startswith("业务类别") and str(c).replace("业务类别", "").isdigit()})
-    return ["业务类别%d" % n for n in cats] or list(BOARDS)
+        cols = set()
+    extra = sorted(c for c in cols
+                   if str(c).startswith("业务子类别") and str(c)[len("业务子类别"):].isdigit())
+    return [b for b in BOARDS if b in cols] + extra
 
 
 def add_category(con):
-    """新增业务类别：dim_fc_category 加 业务类别N + 匹配度N 两列，并同步 CSV 表头与构建脚本 COLS。"""
+    """新增业务子类别列：加 业务子类别N + 业务子类别匹配度N，并同步 CSV 表头与构建脚本 COLS。"""
     import csv as _csv
+    import re as _re
     cats = categories_of(con)
-    n = max((int(str(c).replace("业务类别", "")) for c in cats), default=0) + 1
-    ccol, mcol = "业务类别%d" % n, "匹配度%d" % n
+    n = max((int(str(c)[len("业务子类别"):]) for c in cats
+             if str(c).startswith("业务子类别") and str(c)[len("业务子类别"):].isdigit()),
+            default=0) + 1
+    ccol, mcol = "业务子类别%d" % n, "业务子类别匹配度%d" % n
     con.execute('ALTER TABLE dim_fc_category ADD COLUMN "%s" TEXT' % ccol)
     con.execute('ALTER TABLE dim_fc_category ADD COLUMN "%s" TEXT' % mcol)
     con.commit()
@@ -246,19 +255,22 @@ def add_category(con):
             os.replace(csv_path + ".tmp", csv_path)
     except Exception:
         pass
-    # 同步 fc_category_build.py 的 COLS（在按部门前插入新列对）
+    # 同步 fc_category_build.py 的 COLS：在 ] 前追加新列对（不再硬编码整串）
     try:
         if not is_main:
             raise RuntimeError("非主库，跳过文件同步")
         bp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fc_category_build.py")
         with open(bp, encoding="utf-8") as f:
             src = f.read()
-        old = 'COLS = ["prpo单号", "业务类别1", "匹配度1", "业务类别2", "匹配度2", "业务类别3", "匹配度3",\n        "按部门", "部门", "说明", "供应商名称", "提交日期"]'
-        if old in src and ccol not in src.split("COLS =")[1].split("]")[0]:
-            new = old.replace('"业务类别3", "匹配度3",',
-                              '"业务类别3", "匹配度3", "%s", "%s",' % (ccol, mcol))
+        m = _re.search(r'(COLS\s*=\s*\[)([^\]]*)(\])', src, _re.S)
+        if m and ccol not in m.group(2):
+            body = m.group(2).rstrip()
+            if not body.endswith(','):
+                body += ','
+            body += '\n        "%s", "%s"' % (ccol, mcol)
+            src = src[:m.start(2)] + body + src[m.end(2):]
             with open(bp, "w", encoding="utf-8", newline="") as f:
-                f.write(src.replace(old, new))
+                f.write(src)
     except Exception:
         pass
     return ccol
@@ -316,9 +328,9 @@ def validate_rule(rule):
             re.compile(str(when["value"]))
         except re.error as e:
             return False, "正则无效：" + str(e)
-    if not any(str(k).startswith("业务类别") and str(v or "").strip()
+    if not any(k in FC_PAIRS and str(v or "").strip()
                for k, v in then.items()):
-        return False, "then 至少要设置一个业务类别的值"
+        return False, "then 至少要设置一个可维护板块的值"
     return True, ""
 
 
@@ -373,7 +385,7 @@ def load_rules(con, board=None):
 
 
 def apply_rules(row, rules, con=None, company=None):
-    """按优先级执行规则，返回首个命中的 {业务类别1,业务类别2,业务类别3,规则id,规则名} 或 None。
+    """按优先级执行规则，返回首个命中的 {业务子类别,保险类别,是否内部采购,规则id,规则名} 或 None。
 
     company：可选 (en_set, cn_set)，company_map 算子的映射集，批量执行时预先取一次避免重复查表。
     """
@@ -387,9 +399,10 @@ def apply_rules(row, rules, con=None, company=None):
             hit = _match_when(when, row, con=con)
         if hit:
             then = item["rule"]["then"]
-            return {"业务类别1": str(then.get("业务类别1") or ""),
-                    "业务类别2": str(then.get("业务类别2") or ""),
-                    "业务类别3": str(then.get("业务类别3") or ""),
+            return {"业务子类别": str(then.get("业务子类别") or ""),
+                    "保险类别": str(then.get("保险类别") or ""),
+                    "是否内部采购": str(then.get("是否内部采购") or ""),
+                    "是否厂家采购": str(then.get("是否厂家采购") or ""),
                     "rule_id": item["id"], "rule_name": item["name"],
                     "rule_op": when.get("op", "contains")}
     return None
@@ -398,10 +411,15 @@ def apply_rules(row, rules, con=None, company=None):
 # ---------------------------------------------------------------------------
 # 训练样本：手动调整 → 即时生效（写 dim_fc_category）+ 持久化样本
 # ---------------------------------------------------------------------------
-def save_sample(con, ref_no, cat1, cat2, source="manual", cats=None):
+def save_sample(con, ref_no, cat1, cat2, source="manual", cats=None, changed=None):
     """把一行的人工调整写成训练样本；同时立即更新 dim_fc_category。
 
-    cats：可选 {业务类别N: 值}，存进 cats_json 并逐类写回匹配度；不传则用 cat1/cat2。
+    cats：可选 {业务类别N/业务类别: 值}，存进 cats_json 并逐类写回；不传则用 cat1/cat2。
+    changed：本次「手动改动」的类别名列表（如 ["保险类别","业务类别"]）。
+             只对 changed 中的类别写匹配度标记：
+               - source=manual → 标「手动」（无论该行原标记是「样本」还是百分比）
+               - source=seed   → 标「样本」
+             未改动类别的匹配度保持原样。changed=None 时按全部有值的类别处理（兼容旧调用）。
     """
     row = con.execute(
         'SELECT "供应商名称","说明","部门" FROM fct_prpo WHERE "表单编号"=?',
@@ -410,7 +428,7 @@ def save_sample(con, ref_no, cat1, cat2, source="manual", cats=None):
         return False, "找不到 PRPO 单号：" + ref_no
     feat = feature_of(row["供应商名称"], row["说明"])
     now = _now()
-    cats_json = json.dumps(cats or {"业务类别1": cat1, "业务类别2": cat2},
+    cats_json = json.dumps(cats or {"业务子类别": cat1, "保险类别": cat2},
                            ensure_ascii=False)
     # 同单号已有样本则更新（manual 优先），避免重复累积
     old = con.execute(
@@ -435,25 +453,34 @@ def save_sample(con, ref_no, cat1, cat2, source="manual", cats=None):
     if con.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='dim_fc_category'"
     ).fetchone()[0]:
-        # 手动修改视为 100% 匹配；训练写入标「训练」。各类别写各自的匹配度列
-        deg = "100.0%" if source == "manual" else "训练"
+        # 12-03 口径：手动改哪个类别，就只把那个类别的匹配度标「手动」；
+        # 种子灌入标「样本」；未改动的类别匹配度保持原样。两种标记都参与 kNN 训练。
+        deg = "样本" if source == "seed" else "手动"
         fcols = {r[1] for r in con.execute('PRAGMA table_info(dim_fc_category)')}
+        changed_set = set(changed) if changed is not None else None
         sets, vals = [], []
-        for cname, cval in (cats or {"业务类别1": cat1, "业务类别2": cat2}).items():
-            if not str(cname).startswith("业务类别") or str(cval or "").strip() == "":
+        all_cats = dict(cats or {"业务子类别": cat1, "保险类别": cat2})
+        for cname, cval in all_cats.items():
+            if str(cval or "").strip() == "":
                 continue
-            n = str(cname).replace("业务类别", "")
             if cname not in fcols:
                 continue
-            sets.append('"%s"=?' % cname); vals.append(cval)
-            mcol = "匹配度" + n
-            if mcol in fcols:
-                sets.append('"%s"=?' % mcol); vals.append(deg)
+            # 类别列：只写本次提供的类别（changed 限定时仅写改动的）
+            if changed_set is None or cname in changed_set:
+                sets.append('"%s"=?' % cname); vals.append(cval)
+                mcol = match_col_of(cname)
+                if mcol in fcols:
+                    sets.append('"%s"=?' % mcol); vals.append(deg)
         if sets:
             vals.append(ref_no)
             con.execute('UPDATE dim_fc_category SET %s WHERE "prpo单号"=?' % ",".join(sets), vals)
     con.commit()
-    return True, "已保存样本并即时生效"
+    return True, "已保存样本并即时生效（改动类别标「%s」）" % ("样本" if source == "seed" else "手动")
+
+
+def match_col_of(cat_col):
+    """类别列 → 对应匹配度列（显式映射，匹配度名与主体名一致）。"""
+    return FC_PAIRS.get(cat_col, "")
 
 
 def sample_index(con, board="category"):
@@ -517,6 +544,132 @@ def log_run(con, board, trigger, new_rows, applied, rule_hits, match_dist, backu
 
 
 # ---------------------------------------------------------------------------
+# 保险类别「赠送/续保」判定（2026-12-03 用户口径）
+#   赠送 = 说明含「赠/送」的意思；续保 = 车辆保险购买/投保描述；
+#   两者皆无 = 空。财产险/工程险/公众责任险/油费不算车辆保险。
+#   口径与 dim_fc_category.csv 历史重判脚本一致，供新行入表后校正用。
+# ---------------------------------------------------------------------------
+_FC2_GIVE_BAD = ["送货", "送车", "接送", "送修", "配送", "运送", "送达", "押送", "护送", "送油", "送抵"]
+_FC2_VEH_KW = ["车险", "交强险", "商业险", "试驾车", "代步车", "公务车", "救援车", "抢修车",
+               "拖车", "二手车", "投保", "续保", "续买", "车架", "车牌", "出单", "全保",
+               "续费", "车辆", "驾乘", "驾意", "车上人员", "保险到期", "保险续", "车船税",
+               "smart", "瑞风", "MINI", "mini", "路虎", "宝马", "奔驰", "保时捷", "特斯拉",
+               "X1", "X3", "X5", "i3", "iX", "S90", "XC60", "model", "MODEL"]
+_FC2_EXCL_PAT = [r"财产(保险|险|一切险|一揽子)", r"公众责任", r"雇主责任", r"建筑工程一切险",
+                 r"工程保险", r"补充养老", r"企业财产", r"利润损失", r"现金险", r"忠诚保证",
+                 r"员工商保", r"装修工程", r"铁皮棚", r"展厅改造"]
+_FC2_FUEL_KW = ["油费", "加油", "汽油", "柴油", "燃油", "充电费"]
+_FC2_INSURE_ACT = ["车险", "交强险", "商业险", "投保", "续保", "续买", "保费", "保单", "出单", "全保", "车船税"]
+
+
+def judge_fc_cat2(desc):
+    """按说明文本判定保险类别：返回「赠送」「续保」或空串。"""
+    text = str(desc or "")
+    if "赠" in text or ("送" in text and not any(b in text for b in _FC2_GIVE_BAD)):
+        return "赠送"
+    # 财产/工程等险种作为描述主体时排除（负向断言避开「XX财产保险股份有限公司」公司名）
+    if re.search(r"(购买|申请|支付|缴纳|续保|续费|为保护财产)?(公司|企业)?财产(保险|险|一切险|一揽子)(?!有限|股份|公司|分公|中心)", text):
+        return ""
+    cleaned = re.sub(
+        r"[\u4e00-\u9fa5A-Za-z]{1,10}(财产|人寿|平安|太平洋|大地|天安|诚泰|阳光|中华|太平|国任|安联)"
+        r"[^，。；,;]{0,10}(保险|财产)[^，。；,;]{0,10}(有限公司|分公司|中心支公司|支公司|公司)?",
+        "", text)
+    if any(re.search(p, cleaned) for p in _FC2_EXCL_PAT):
+        return ""
+    if any(f in text for f in _FC2_FUEL_KW) and not any(k in text for k in _FC2_INSURE_ACT):
+        return ""
+    return "续保" if any(k in cleaned for k in _FC2_VEH_KW) else ""
+
+
+def sync_new_fc_rows(con, ref_nos, trigger="import"):
+    """把新导入的 PRPO 单号补进 dim_fc_category，再自动维护业务类别。
+
+    背景：dim_fc_category 由 CSV 全量静态构建，新导入的 PRPO 单号不会自动进表，
+    导致 auto_maintain_category 够不到新行、规则也无从生效。本函数在导入后调用，
+    以 fct_prpo 的真实字段补齐新行，再触发自动维护，并按 12-03 口径校正保险类别。
+    幂等：已存在的单号不重复插入；只处理业务子类别=保险的行之类别2校正，原始行不碰。
+    返回 {inserted, maintained, cat2_fixed}。
+    """
+    ref_nos = list(dict.fromkeys(str(x) for x in (ref_nos or []) if str(x).strip()))
+    if not ref_nos:
+        return {"inserted": 0, "maintained": 0, "cat2_fixed": 0}
+    # 用临时表承载单号，避免 IN(...) 变量数超 SQLite 上限（默认 999）
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS _fc_new_nos(no TEXT PRIMARY KEY)")
+    con.execute("DELETE FROM _fc_new_nos")
+    con.executemany("INSERT OR IGNORE INTO _fc_new_nos(no) VALUES(?)",
+                    [(n,) for n in ref_nos])
+    # 以 fct_prpo 为准取出新行字段（只取 FC 表尚不存在的单号）
+    src = con.execute(
+        'SELECT p."表单编号",p."部门",p."说明",p."供应商名称",p."提交日期" '
+        'FROM fct_prpo p JOIN _fc_new_nos t ON t.no=p."表单编号"').fetchall()
+    existing = {r[0] for r in con.execute(
+        'SELECT d."prpo单号" FROM dim_fc_category d JOIN _fc_new_nos t '
+        'ON t.no=d."prpo单号"').fetchall()}
+    inserted = 0
+    for r in src:
+        no = str(r[0] or "").strip()
+        if not no or no in existing:
+            continue
+        con.execute(
+            'INSERT INTO dim_fc_category("prpo单号","部门","说明","供应商名称","提交日期") '
+            'VALUES(?,?,?,?,?)', (no, r[1], r[2], r[3], r[4]))
+        inserted += 1
+    if inserted:
+        con.commit()
+    # 自动维护：按规则+样本补业务子类别/2/3
+    maintained = 0
+    try:
+        mr = auto_maintain_category(con, trigger=trigger, ref_nos=ref_nos)
+        maintained = mr.get("applied", 0)
+    except Exception:
+        maintained = 0
+    # 按 12-03 口径校正保险类别：仅类别1=保险且非原始/人工标注的行
+    cat2_fixed = 0
+    for r in con.execute(
+            'SELECT d.id,d."说明",d."业务子类别",d."业务子类别匹配度",d."保险类别" '
+            'FROM dim_fc_category d JOIN _fc_new_nos t ON t.no=d."prpo单号"').fetchall():
+        if r["业务子类别"] != "保险" or str(r["业务子类别匹配度"] or "") in ("原始", "人工", "样本"):
+            continue
+        want = judge_fc_cat2(r["说明"])
+        # 按口径无条件重写类别2与保险类别匹配度（kNN 可能碰巧给对值但匹配度是「训练」）
+        if want or str(r["保险类别匹配度"] or "") != "100.0%":
+            con.execute('UPDATE dim_fc_category SET "保险类别"=?, "保险类别匹配度"=? WHERE id=?',
+                        (want, "100.0%" if want else "", r["id"]))
+            cat2_fixed += 1
+    con.commit()
+    # 最后同步 CSV（仅主库）：把补好类别的新行追加，避免下次 fc_category_build.py 全量覆写时丢失
+    if inserted:
+        try:
+            con_db = ""
+            try:
+                con_db = con.execute("PRAGMA database_list").fetchone()[2] or ""
+            except Exception:
+                pass
+            if con_db and os.path.abspath(con_db) == os.path.abspath(db.DB_PATH):
+                import csv as _csv
+                csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dim_fc_category.csv")
+                with open(csv_path, encoding="utf-8-sig", newline="") as f:
+                    rd = _csv.DictReader(f)
+                    fields = rd.fieldnames
+                    have = {r.get("prpo单号", "") for r in rd}
+                new_rows = con.execute(
+                    'SELECT d."prpo单号",d."业务子类别",d."业务子类别匹配度",d."保险类别",d."保险类别匹配度",'
+                    'd."是否内部采购",d."是否内部采购匹配度",d."是否厂家采购",d."是否厂家采购匹配度",'
+                    'd."业务类别",d."业务类别匹配度",d."部门",d."说明",'
+                    'd."供应商名称",d."提交日期" FROM dim_fc_category d '
+                    'JOIN _fc_new_nos t ON t.no=d."prpo单号"').fetchall()
+                with open(csv_path, "a", encoding="utf-8-sig", newline="") as f:
+                    w = _csv.DictWriter(f, fieldnames=fields)
+                    for r in new_rows:
+                        no = str(r["prpo单号"] or "").strip()
+                        if no and no not in have:
+                            w.writerow({k: (r[k] or "") for k in fields})
+        except Exception:
+            pass  # CSV 同步失败不阻断导入（库内数据已写入）
+    return {"inserted": inserted, "maintained": maintained, "cat2_fixed": cat2_fixed}
+
+
+# ---------------------------------------------------------------------------
 # 自动维护主流程（导入后触发；增量处理未分类/低置信的新行）
 # ---------------------------------------------------------------------------
 def auto_maintain_category(con, trigger="import", backup=None, limit=None, ref_nos=None):
@@ -534,18 +687,23 @@ def auto_maintain_category(con, trigger="import", backup=None, limit=None, ref_n
     company = company_segments(con) if any(
         x["rule"].get("when", {}).get("op") == "company_map" for x in rules) else None
     inv, docs = sample_index(con, "category")
-    # 待处理：分类为空，或匹配度是低置信百分比（<60%）；保留原始/人工
-    where = ('"业务类别1" IS NULL OR TRIM("业务类别1")="" OR '
-             '("匹配度1" LIKE "%" AND CAST(REPLACE("匹配度1","%","") AS REAL) < 60)')
-    sql = 'SELECT * FROM dim_fc_category WHERE %s' % where
+    # 待处理：分类为空，或匹配度是低置信百分比（<60%）；保留「样本/人工」等文字标记行
+    # 注意 LIKE "%" 会匹配任意字符串，必须用 GLOB 限定纯百分比格式，避免文字标记被 CAST→0 误判为低置信
+    where = ('"业务子类别" IS NULL OR TRIM("业务子类别")="" OR '
+             '("业务子类别匹配度" GLOB "*%" AND "业务子类别匹配度" NOT GLOB "*[!0-9%.]*" '
+             'AND CAST(REPLACE("业务子类别匹配度","%","") AS REAL) < 60)')
+    sql = 'SELECT * FROM dim_fc_category WHERE (%s)' % where
     params = ()
     if ref_nos:
         ref_nos = list(ref_nos)
         if not ref_nos:
             return {"scanned": 0, "applied": 0, "skip": "无新单号"}
-        ph = ",".join("?" for _ in ref_nos)
-        sql += ' AND "prpo单号" IN (%s)' % ph
-        params = tuple(ref_nos)
+        # 用临时表承载单号，避开 IN(...) 变量上限；与 sync_new_fc_rows 共用同名临时表
+        con.execute("CREATE TEMP TABLE IF NOT EXISTS _fc_new_nos(no TEXT PRIMARY KEY)")
+        con.execute("DELETE FROM _fc_new_nos")
+        con.executemany("INSERT OR IGNORE INTO _fc_new_nos(no) VALUES(?)",
+                        [(str(n),) for n in ref_nos])
+        sql += ' AND "prpo单号" IN (SELECT no FROM _fc_new_nos)'
     rows = con.execute(sql, params).fetchall()
     if limit:
         rows = rows[:limit]
@@ -557,9 +715,10 @@ def auto_maintain_category(con, trigger="import", backup=None, limit=None, ref_n
         hit = apply_rules(row, rules, company=company) if rules else None
         src = "rule"
         if hit:
-            c1 = hit.get("业务类别1", "")
-            c2 = hit.get("业务类别2", "")
-            c3 = hit.get("业务类别3", "")
+            c1 = hit.get("业务子类别", "")
+            c2 = hit.get("保险类别", "")
+            c3 = hit.get("是否内部采购", "")
+            c4 = hit.get("是否厂家采购", "")
             hits["rule:%s" % hit["rule_name"]] += 1
             if hit.get("rule_id"):
                 con.execute("UPDATE maint_rule SET hit_count=hit_count+1 WHERE id=?",
@@ -568,26 +727,30 @@ def auto_maintain_category(con, trigger="import", backup=None, limit=None, ref_n
             cat, conf = match_sample(row, inv, docs)
             if cat and cat[0]:
                 c1, c2 = cat
-                c3 = ""
+                c3 = c4 = ""
                 src = "sample"
                 hits["sample"] += 1
             else:
                 continue
-        # 只写本次有值的目标字段：规则写业务类别3时不碰原有业务类别1/2
+        # 只写本次有值的目标字段：规则写是否内部采购时不碰原有业务子类别/2
+        # 12-03 口径：只有「样本行」标文字「样本」；推断结果一律百分比，不写「规则/训练」文字。
         sets, vals = [], []
-        deg = "规则" if src == "rule" else "训练"
+        if src == "rule":
+            # 确定性规则命中 → 100%；类别3 区分 company_map=100% / 关键词=90%
+            deg1 = deg2 = "100.0%"
+            c3deg = "100.0%" if hit.get("rule_op") == "company_map" else "90.0%"
+        else:
+            # 样本 kNN 推断 → 用置信度百分比（conf 为 0~1 小数）
+            deg1 = deg2 = "%.1f%%" % (100.0 * conf)
+            c3deg = deg1
         if c1:
-            sets += ['"业务类别1"=?', '"匹配度1"=?']; vals += [c1, deg]
+            sets += ['"业务子类别"=?', '"业务子类别匹配度"=?']; vals += [c1, deg1]
         if c2:
-            sets += ['"业务类别2"=?', '"匹配度2"=?']; vals += [c2, deg]
+            sets += ['"保险类别"=?', '"保险类别匹配度"=?']; vals += [c2, deg2]
         if c3:
-            # 匹配度3 一律用百分比：company_map（映射表整段精确匹配）=100%；
-            # contains/regex/in 等关键词/模糊匹配=90%（高可信但非完全匹配），不再写文字「规则」。
-            if src == "rule":
-                c3deg = "100.0%" if hit.get("rule_op") == "company_map" else "90.0%"
-            else:
-                c3deg = deg
-            sets += ['"业务类别3"=?', '"匹配度3"=?']; vals += [c3, c3deg]
+            sets += ['"是否内部采购"=?', '"是否内部采购匹配度"=?']; vals += [c3, c3deg]
+        if c4:
+            sets += ['"是否厂家采购"=?', '"是否厂家采购匹配度"=?']; vals += [c4, c3deg]
         if not sets:
             continue
         vals.append(r["id"])
@@ -595,7 +758,7 @@ def auto_maintain_category(con, trigger="import", backup=None, limit=None, ref_n
         applied += 1
     con.commit()
     dist = dict(con.execute(
-        'SELECT COALESCE("匹配度1","(空)"),COUNT(*) FROM dim_fc_category GROUP BY 1'
+        'SELECT COALESCE("业务子类别匹配度","(空)"),COUNT(*) FROM dim_fc_category GROUP BY 1'
     ).fetchall())
     log_run(con, "category", trigger, len(rows), applied, dict(hits), dist, backup)
     return {"scanned": len(rows), "applied": applied, "rules": hits.get("rule", 0),
@@ -603,14 +766,17 @@ def auto_maintain_category(con, trigger="import", backup=None, limit=None, ref_n
 
 
 def seed_samples(con, force=False):
-    """把 dim_fc_category 里「原始」标记的行灌入样本库作为训练种子（幂等）。"""
+    """把 dim_fc_category 里「样本」标记的行灌入样本库作为训练种子（幂等）。
+
+    12-03 起样本行的匹配度标记由「原始」改为「样本」（仍兼容旧「原始」）。
+    """
     if not force and con.execute(
             "SELECT COUNT(*) FROM maint_sample WHERE board='category' AND source='seed'"
     ).fetchone()[0] > 0:
         return 0
     rows = con.execute(
-        'SELECT d."prpo单号",d."供应商名称",d."说明",d."业务类别1",d."业务类别2" '
-        'FROM dim_fc_category d WHERE d."匹配度1"="原始" AND TRIM(d."业务类别1")<>""'
+        'SELECT d."prpo单号",d."供应商名称",d."说明",d."业务子类别",d."保险类别" '
+        'FROM dim_fc_category d WHERE d."业务子类别匹配度" IN ("样本","原始") AND TRIM(d."业务子类别")<>""'
     ).fetchall()
     n = 0
     now = _now()
@@ -621,7 +787,7 @@ def seed_samples(con, force=False):
             "VALUES('category',?,?,?,?,'seed',?,?)",
             (json.dumps(sorted(feat["sup"]), ensure_ascii=False),
              json.dumps(sorted(feat["core"]), ensure_ascii=False),
-             r["业务类别1"], r["业务类别2"], r["prpo单号"], now))
+             r["业务子类别"], r["保险类别"], r["prpo单号"], now))
         n += 1
     con.commit()
     return n
@@ -655,9 +821,11 @@ def describe_rule(rule_json):
     else:
         cond = "%s %s「%s」" % (field, op_cn, val_s)
     acts = []
-    # 按 then 里所有「业务类别N」键输出（支持动态新增的类别4/5/...）
+    # 按 then 里所有已知板块键输出（支持动态新增的业务子类别N）
     for k, v in then.items():
-        if str(k).startswith("业务类别") and str(v or "").strip():
+        if (k in FC_PAIRS or
+            (str(k).startswith("业务子类别") and str(k)[len("业务子类别"):].isdigit())) \
+                and str(v or "").strip():
             acts.append("%s 设为「%s」" % (k, v))
     action = "，".join(acts) if acts else "（无赋值）"
     return "当 %s 时，%s。" % (cond, action)
@@ -699,16 +867,16 @@ def rule_matches(con, rid, limit=300):
     if when.get("field") != "供应商名称":
         return {"ok": False, "error": "仅支持展示「供应商名称」规则的写法"}
     rows = con.execute(
-        'SELECT "供应商名称", "业务类别1", COUNT(*) AS n '
+        'SELECT "供应商名称", "业务子类别", COUNT(*) AS n '
         'FROM dim_fc_category WHERE "供应商名称" IS NOT NULL AND TRIM("供应商名称")<>"" '
-        'GROUP BY "供应商名称", "业务类别1" ORDER BY n DESC').fetchall()
+        'GROUP BY "供应商名称", "业务子类别" ORDER BY n DESC').fetchall()
     company = company_segments(con) if when.get("op") == "company_map" else None
     matched = []
     for row in rows:
         hit = (_match_company_map(row["供应商名称"], *company) if company is not None
                else _match_when(when, {"供应商名称": row["供应商名称"]}, con=con))
         if hit:
-            matched.append({"supplier": row["供应商名称"], "cat1": row["业务类别1"] or "",
+            matched.append({"supplier": row["供应商名称"], "cat1": row["业务子类别"] or "",
                             "rows": row["n"]})
     total_rows = sum(x["rows"] for x in matched)
     matched.sort(key=lambda x: -x["rows"])
@@ -736,13 +904,13 @@ _NL_OP_PATTERNS = [
 def compile_nl_rule(text, board=None):
     """把一句中文规则编译成结构化规则 JSON。返回 (rule, error)。
 
-    board：目标板块（业务类别1/业务类别2/业务类别3）。若句子里没写字段名，用 board 决定写入字段。
+    board：目标板块（业务子类别/保险类别/是否内部采购）。若句子里没写字段名，用 board 决定写入字段。
 
     支持：
-      供应商为华晨宝马的，业务类别3都归为厂家采购
-      供应商名称包含XX的，业务类别1设为YY
-      说明含XX时，业务类别2归为YY
-      供应商以XX开头的，业务类别1=YY
+      供应商为华晨宝马的，是否厂家采购都归为是
+      供应商名称包含XX的，业务子类别设为YY
+      说明含XX时，保险类别归为YY
+      供应商以XX开头的，业务子类别=YY
     """
     if not text or not text.strip():
         return None, "规则描述为空"
@@ -750,7 +918,7 @@ def compile_nl_rule(text, board=None):
     # 1) 拆条件与动作：优先按逗号，其次按"时/则/那么"
     parts = re.split(r"[，,；;]|(?<=时)(?=(?:业务|产品)类别)|则|那么", s, maxsplit=1)
     if len(parts) < 2:
-        return None, "未找到条件与动作的分隔，请用逗号分开，如：供应商为XX的，业务类别2设为YY"
+        return None, "未找到条件与动作的分隔，请用逗号分开，如：供应商为XX的，保险类别设为YY"
     cond, action = parts[0].strip(), parts[1].strip()
     # 2) 识别字段与操作符
     field = None
@@ -789,28 +957,26 @@ def compile_nl_rule(text, board=None):
         if not val:
             return None, "未识别條件值"
         val = val.strip(" 的的:：为是由于时")
-        # 清理常见问题：把"业务类别1/产品类别1"等动作词误入值
+        # 清理常见问题：把"业务子类别/产品类别1"等动作词误入值
         val = re.sub(r"^((?:业务|产品)类别\d+?).*$", "", val).strip() or val
         if not val:
             return None, "条件值为空"
-    # 4) 识别动作字段与赋值：句里写了业务类别X用句里的，否则用板块参数
-    am = re.search(r"(?:业务|产品)类别\s*(\d+)", action)
+    # 4) 识别动作字段与赋值：句里写了新字段名用句里的，否则用板块参数
+    am = re.search(r"(业务子类别|保险类别|是否内部采购|是否厂家采购|业务类别)", action)
     if am:
-        idx = am.group(1)
+        target = am.group(1)
         rest = action[am.end():]
     else:
-        # 目标字段由板块决定；接受「归为/设为 X」或不带字段的「X」
-        bm = re.match(r"^(业务类别\d+)\s*", str(board or "").strip())
-        if not bm:
-            return None, "句子里未写明业务类别，且未选择板块"
-        idx = bm.group(1)[-1]
+        target = str(board or "").strip()
+        if target not in FC_PAIRS:
+            return None, "句子里未写明目标字段，且未选择可维护板块"
         rest = action
     rest = re.sub(r"^(都)?(归为|设为|改为|设置为|改成|改为|是|=|＝|为)", "", rest).strip()
     rest = rest.strip(" 的，,。.；;")
     if not rest:
-        return None, "没有给出业务类别的目标值"
+        return None, "没有给出目标字段的值"
     # 5) 组装
-    then = {"业务类别" + idx: rest}
+    then = {target: rest}
     rule = {"when": {"field": field, "op": op, "value": val}, "then": then}
     ok, err = validate_rule(rule)
     if not ok:

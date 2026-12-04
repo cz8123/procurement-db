@@ -3,6 +3,7 @@ procurement.db
 backups/
 *.db
 *.db.bak_*
+*.csv.bak_*
 *.xlsx
 # 例外：经纬度维度表来源文件较小（~15KB），作为 dim_company_location 的唯一来源入库
 !经纬度.xlsx
@@ -16,6 +17,8 @@ venv/
 .env
 
 # ===== 过程产物 / 临时备份（不入库）=====
+# fc_model 激活指针是本地状态，换机不应继承；工件 artifacts/ 需入库以保证版本可复现
+fc_model/ACTIVE
 exports/
 _archive/
 .shot/

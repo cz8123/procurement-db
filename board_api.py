@@ -30,7 +30,7 @@ board_bp = Blueprint("board", __name__, url_prefix="/api/board")
 # 看板筛选维度（key → dash_po 列）
 FILTERS = {
     "brand": "Brand",
-    "category": "Category",
+    "category": "Business Category",
     "sub": "Sub-Category",
     "expense": "Expense Type",
     "level": "Supplier Category",
@@ -283,15 +283,50 @@ def supplier_en_map(con):
     return m
 
 
-def _filters(args):
+def _filters(args, direct_fc=False):
+    """direct_fc: 调用方的 FROM 已 LEFT JOIN dim_fc_category fc，可直接用 fc.列 判定，
+    省掉每个筛选条件一次 46k 行的单号子查询（/data 走这条快路径）。"""
     parts, params = [], []
+    # Closed 公司都是内部公司：拨 Closed=Yes 时不再用默认 Internal=No 把它筛掉
+    closed_vals = [v for v in args.getlist("closed") if v not in ("", None)]
+    closed_on = (closed_vals or ["否"])[0] in ("是", "Yes", "yes", "YES", "1", "true")
     for key, col in FILTERS.items():
+        if key == "category":
+            continue          # 全局类别口径是业务类别，走下面的单号子查询
         vals = [v for v in args.getlist(key) if v not in ("", None)]
         if not vals:
             continue
         expr = FILTER_EXPR.get(key) or _id(col)
         parts.append("%s IN (%s)" % (expr, ",".join("?" * len(vals))))
         params.extend(vals)
+    # 全局 Category（业务类别）与其下级 cat1（业务子类别）：FC 表按单号子查询，
+    # 两级同时选中时是 AND 关系，且不影响 Detail 表格原有的采购类别列口径
+    for key, col in (("category", "业务类别"), ("cat1", "业务子类别"),
+                     ("internal", "是否内部采购"), ("oemp", "是否厂家采购")):
+        vals = [v for v in args.getlist(key) if v not in ("", None)]
+        # 看板默认排除内部采购 / 厂家采购：不传参时按「否」处理（与前端药丸默认态一致）
+        if key in ("internal", "oemp") and not vals:
+            vals = ["否"]
+        if key == "internal" and closed_on and vals == ["否"]:
+            continue
+        if vals:
+            ph = ",".join("?" * len(vals))
+            if direct_fc:
+                parts.append('fc."%s" IN (%s)' % (col, ph))
+            else:
+                parts.append('p."No." IN (SELECT fc."prpo单号" FROM dim_fc_category fc '
+                             'WHERE fc."%s" IN (%s))' % (col, ph))
+            params.extend(vals)
+    # Closed 公司开关：dim_company_map."Closed" 为空视为「否」，默认筛「否」保持全量；
+    # 拨到「是」时只保留 Closed=是 的供应商（Company 与 Supplier_cn 同为「英文-中文」格式）
+    # 映射表 Company 是「英文-中文」，看板 Supplier_cn 是「中文-英文」：按中文段精确对应
+    cm = ('EXISTS (SELECT 1 FROM dim_company_map m '
+          'WHERE UPPER(TRIM(COALESCE(m."Closed",""))) IN (\'YES\',\'是\',\'1\',\'TRUE\') '
+          'AND SUBSTR(m."Company", INSTR(m."Company",\x27-\x27)+1) = '
+          'CASE WHEN INSTR(p."Supplier_cn",\x27-\x27)>0 THEN '
+          'SUBSTR(p."Supplier_cn", 1, INSTR(p."Supplier_cn",\x27-\x27)-1) '
+          'ELSE p."Supplier_cn" END)')
+    parts.append(cm if closed_on else 'NOT ' + cm)
     # 「理由」只存在于 fct_prpo（dash_po 无此列）：用单号子查询接入，避免每次查询都 JOIN
     for key, col in REASON_FILTERS.items():
         vals = [v for v in args.getlist(key) if v not in ("", None)]
@@ -302,10 +337,10 @@ def _filters(args):
     return parts, params
 
 
-def _scope(args, fy, extra=None):
+def _scope(args, fy, extra=None, direct_fc=False):
     """返回 (WHERE 片段, 参数)，已带财年。
     dateFrom / dateTo 是 Detail 页的日期范围切片器（ISO 字符串，闭区间）。"""
-    parts, params = _filters(args)
+    parts, params = _filters(args, direct_fc=direct_fc)
     d1 = (args.get("dateFrom") or "").strip()
     d2 = (args.get("dateTo") or "").strip()
     if d1:
@@ -316,8 +351,13 @@ def _scope(args, fy, extra=None):
         params.append(d2)
     # 指定了日期范围就以日期为准，不再叠加财年（Detail 的日期切片器可跨财年）
     has_date = bool(d1 or d2)
-    w = ([] if has_date else ['c."FiscalYearName" = ?']) + parts + list(extra or [])
-    return " AND ".join(w), ([] if has_date else [fy]) + params
+    if has_date:
+        return " AND ".join(parts + list(extra or [])), params
+    # 财年改走日期区间：dash_po.Date 有索引，避免 46k 行全表扫描后再回日历表比对
+    fyrange = ('p."Date" BETWEEN (SELECT MIN("Date") FROM dash_calendar '
+               'WHERE "FiscalYearName"=?) AND (SELECT MAX("Date") FROM dash_calendar '
+               'WHERE "FiscalYearName"=?)')
+    return " AND ".join([fyrange] + parts + list(extra or [])), [fy, fy] + params
 
 
 def _fy_list(c):
@@ -347,6 +387,7 @@ def _median_days(c, where, params):
            '  SELECT t, ROW_NUMBER() OVER (ORDER BY t) rn, COUNT(*) OVER () n FROM ('
            '    SELECT p."Time Taken" t FROM dash_po p '
            '    JOIN dash_calendar c ON p."Date"=c."Date" '
+           '    LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." '
            '    WHERE %s AND p."Time Taken" IS NOT NULL'
            '  ) WHERE t IS NOT NULL'
            ') WHERE rn IN ((n + 1) / 2, (n + 2) / 2)') % where
@@ -361,10 +402,12 @@ def _median_days(c, where, params):
 @board_bp.get("/options")
 def options():
     regs = tuple(v for v in request.args.getlist("region") if v)
-    return jsonify(_cached(("options",) + regs, lambda: _build_options(regs)))
+    cats = tuple(v for v in request.args.getlist("category") if v)
+    return jsonify(_cached(("options",) + regs + ("|dept",) + cats,
+                           lambda: _build_options(regs, cats)))
 
 
-def _build_options(regs=()):
+def _build_options(regs=(), cats=()):
     c = con()
     try:
         fys = _fy_list(c)
@@ -381,7 +424,7 @@ def _build_options(regs=()):
         for key, col in FILTERS.items():
             # supplier 4982 个值，前端走抽屉搜索；sub 只在帕累托下钻时点选，
             # 都不进筛选下拉，省掉一次全表 GROUP BY
-            if key in ("supplier", "sub"):
+            if key in ("supplier", "sub", "category"):
                 continue
             extra, extra_p = [], []
             # Company 是 Region 的下级：选中区域后只展示这些区域下的公司
@@ -396,6 +439,24 @@ def _build_options(regs=()):
                 % (_id(col), _id(col), _id(col),
                    (' AND ' + " AND ".join(extra)) if extra else ''), extra_p).fetchall()
             out["options"][key] = [{"v": r["v"], "n": r["n"]} for r in rows]
+        # 全局 Category = 业务类别；cat1 = 业务子类别（按选中的业务类别级联）
+        csql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') v, '
+                'COUNT(*) n FROM dash_po p '
+                'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." '
+                'GROUP BY 1 ORDER BY n DESC')
+        out["options"]["category"] = [{"v": r["v"], "n": r["n"]}
+                                       for r in c.execute(csql).fetchall()]
+        c1sql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\') v, '
+                 'COUNT(*) n FROM dash_po p '
+                 'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." WHERE 1=1')
+        c1p = []
+        if cats:
+            c1sql += (' AND COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') IN (%s)'
+                      % ",".join("?" * len(cats)))
+            c1p.extend(cats)
+        c1sql += ' GROUP BY 1 ORDER BY n DESC'
+        out["options"]["cat1"] = [{"v": r["v"], "n": r["n"]}
+                                   for r in c.execute(c1sql, c1p).fetchall()]
         return out
     finally:
         c.close()
@@ -414,9 +475,11 @@ def data():
         pfy = _prev_fy(fy)
         cur, rate = _rate(request.args)
 
-        where, params = _scope(request.args, fy)
-        base = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE '
-                + where)
+        where, params = _scope(request.args, fy, direct_fc=True)
+        # 全局类别口径改业务类别：FC 表按单号 1:1 JOIN，不放大行数；Overview 查询共用
+        fcjoin = 'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." '
+        base = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                + fcjoin + 'WHERE ' + where)
         cp_in = "(" + ",".join("'%s'" % m for m in CP_METHODS) + ")"
         # spec：每个视觉对象的「取值计算逻辑」说明（SQL 模板 + 当前实际参数）
         spec = {}
@@ -426,24 +489,25 @@ def data():
                 'SUM(CASE WHEN p."Procurement Method" IN %s THEN p."Total Price" END) cp, '
                 'SUM(COALESCE(p."PO Paid",0)) po_paid, '
                 'COUNT(p."No.") txn, COUNT(DISTINCT p."Supplier_cn") suppliers, '
-                'COUNT(DISTINCT p."Company_cn") stores, COUNT(DISTINCT p."Category") cats '
+                'COUNT(DISTINCT p."Company_cn") stores, COUNT(DISTINCT fc."业务类别") cats '
                 + base) % cp_in
         spec["kpi"] = ksql
         row = dict(c.execute(ksql, params).fetchone())
         prv = {}
         if pfy:
-            pwhere, pparams = _scope(request.args, pfy)
-            pbase = 'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE ' + pwhere
+            pwhere, pparams = _scope(request.args, pfy, direct_fc=True)
+            pbase = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                     + fcjoin + 'WHERE ' + pwhere)
             prv = dict(c.execute(
                 ('SELECT SUM(p."Total Price") amount, '
                  'SUM(CASE WHEN p."Procurement Method" IN %s THEN p."Total Price" END) cp, '
                  'SUM(COALESCE(p."PO Paid",0)) po_paid, '
                  'COUNT(p."No.") txn, COUNT(DISTINCT p."Supplier_cn") suppliers, '
-                 'COUNT(DISTINCT p."Company_cn") stores, COUNT(DISTINCT p."Category") cats '
+                 'COUNT(DISTINCT p."Company_cn") stores, COUNT(DISTINCT fc."业务类别") cats '
                  + pbase) % cp_in, pparams).fetchone())
 
         days = _median_days(c, where, params)
-        pdays = _median_days(c, *_scope(request.args, pfy)) if pfy else None
+        pdays = _median_days(c, *_scope(request.args, pfy, direct_fc=True)) if pfy else None
 
         kpi = [
             {"k": "amount", "label": "Total Spend", "fmt": "money",
@@ -499,9 +563,10 @@ def data():
         # 上期总额序列（保留给口径说明/未来对比用；双柱图本身不再画虚线）
         prev_line = [0.0] * 12
         if pfy:
-            pwhere, pparams = _scope(request.args, pfy)
+            pwhere, pparams = _scope(request.args, pfy, direct_fc=True)
             psql = ('SELECT c."FiscalMonthNumber" fm, SUM(p."Total Price") v '
-                    'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE '
+                    'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                    'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." WHERE '
                     + pwhere + ' GROUP BY 1')
             spec["monthly_prev"] = psql
             for r in c.execute(psql, pparams):
@@ -513,7 +578,7 @@ def data():
                    "cur": tot_s, "prev": prev_line}
 
         # ---------------- Chart 2 类别帕累托（降序 + 累计）
-        psql2 = ('SELECT COALESCE(NULLIF(TRIM(p."Category"),\'\'),\'Unassigned\') k, '
+        psql2 = ('SELECT COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') k, '
                  'SUM(p."Total Price") v, COUNT(p."No.") n, '
                  'COUNT(DISTINCT p."Supplier_cn") sup, '
                  'SUM(COALESCE(p."PO Paid",0)) po_paid ' + base +
@@ -531,9 +596,10 @@ def data():
         # 表格与下钻一律用聚合值，和用户在管理台维护的映射保持同步
         # subMap = 金额最高的那一条（表格折叠态显示）；subsMap = 全部明细（展开时显示）
         sbase = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                 + fcjoin +
                  'LEFT JOIN dim_agg_采购子类别 sm ON sm."原始值" = p."Sub-Category" '
                  'WHERE ' + where)
-        ssql = ('SELECT COALESCE(NULLIF(TRIM(p."Category"),\'\'),\'Unassigned\') cat, '
+        ssql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') cat, '
                 'COALESCE(NULLIF(TRIM(sm."采购子类别"),\'\'), '
                 'NULLIF(TRIM(p."Sub-Category"),\'\'), \'Unassigned\') sub, '
                 'SUM(p."Total Price") v, COUNT(p."No.") n, '
@@ -551,6 +617,34 @@ def data():
                 sub_map[r["cat"]] = r["sub"]
         pareto = {"rows": prow, "total": round(tot, 2),
                   "subMap": sub_map, "subsMap": subs_map}
+
+        # ---------------- Category Details：业务子类别（独立于帕累托的采购类别口径）
+        # dim_fc_category."prpo单号" 1:1（46321/46321），LEFT JOIN 不放大行数
+        cdfrm = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                 'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." WHERE ' + where)
+        cdsql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') dept, '
+                 'COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\') k, '
+                 'ROUND(SUM(p."Total Price"),2) v, COUNT(p."No.") n, '
+                 'COUNT(DISTINCT p."Supplier_cn") sup, '
+                 'ROUND(SUM(COALESCE(p."PO Paid",0)),2) po_paid '
+                 + cdfrm + ' GROUP BY 1,2 ORDER BY 1, 3 DESC, 2')
+        spec["catdetail"] = cdsql
+        cdrows = [dict(r) for r in c.execute(cdsql, params)]
+        # 部门小计：供应商数必须单独去重，不能把下级业务子类别 的行相加
+        cdtsql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') dept, '
+                  'ROUND(SUM(p."Total Price"),2) v, COUNT(p."No.") n, '
+                  'COUNT(DISTINCT p."Supplier_cn") sup, '
+                  'ROUND(SUM(COALESCE(p."PO Paid",0)),2) po_paid '
+                  + cdfrm + ' GROUP BY 1 ORDER BY 2 DESC, 1')
+        spec["catdetail_dept"] = cdtsql
+        dept_totals = [dict(r) for r in c.execute(cdtsql, params)]
+        cdtot = sum((r["v"] or 0) for r in dept_totals) or 0
+        cdacc = 0.0
+        for r in cdrows:
+            cdacc += r["v"] or 0
+            r["cum"] = round(cdacc / cdtot, 4) if cdtot else None
+            r["share"] = round((r["v"] or 0) / cdtot, 4) if cdtot else None
+        catdetail = {"rows": cdrows, "deptTotals": dept_totals, "total": round(cdtot, 2)}
 
         # ---------------- Chart 3 支出类型环形
         dsql = ('SELECT COALESCE(NULLIF(TRIM(p."Expense Type"),\'\'),\'Unclassified\') k, '
@@ -575,7 +669,7 @@ def data():
         # ---------------- Chart 4/5 供应商 TopN
         tsql = ('SELECT COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\') k, '
                 'SUM(p."Total Price") v, COUNT(p."No.") n, '
-                'COUNT(DISTINCT p."Category") cats ' + base +
+                'COUNT(DISTINCT fc."业务类别") cats ' + base +
                 ' GROUP BY 1 ORDER BY v DESC LIMIT 10')
         spec["top"] = tsql
         top = _with_en([dict(r) for r in c.execute(tsql, params)], c)
@@ -589,7 +683,7 @@ def data():
             pc = ",".join("?" * len(cols))
             # 取值表达式要与上面的 COALESCE 一致，否则「Unassigned」行匹配不到 NULL
             sup_expr = 'COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\')'
-            cat_expr = 'COALESCE(NULLIF(TRIM(p."Category"),\'\'),\'Unassigned\')'
+            cat_expr = 'COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\')'
             cell = {}
             hsql = ('SELECT ' + sup_expr + ' s, ' + cat_expr + ' cat, '
                     'SUM(p."Total Price") v ' + base +
@@ -613,6 +707,7 @@ def data():
             "status": {"txn": row["txn"], "suppliers": row["suppliers"],
                        "stores": row["stores"]},
             "kpi": kpi, "monthly": monthly, "pareto": pareto,
+            "catdetail": catdetail,
             "donut": donut, "methodDonut": mdonut,
             "top": top, "heat": heat, "palette": PALETTE,
             "spec": spec,
@@ -620,9 +715,12 @@ def data():
             "params": {
                 "fy": fy, "prevFy": pfy, "cur": cur, "rate": rate,
                 "where": where, "values": [str(x) for x in params],
-                "filters": {k: request.args.getlist(k) for k in
-                            ("brand", "category", "expense", "supplier_attr", "region", "company")
-                            if request.args.getlist(k)},
+                "filters": dict(
+                    {k: request.args.getlist(k) for k in
+                     ("brand", "category", "expense", "supplier_attr", "region", "company",
+                      "cat1", "internal", "oemp", "closed") if request.args.getlist(k)},
+                    **{k: ["否"] for k in ("internal", "oemp", "closed")
+                       if not request.args.getlist(k)}),
                 "cpMethods": list(CP_METHODS),
             },
         })
@@ -680,9 +778,10 @@ def top_suppliers():
         where, params = _scope(request.args, fy)
         tsql = ('SELECT COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\') k, '
                 'SUM(p."Total Price") v, COUNT(p."No.") n, '
-                'COUNT(DISTINCT p."Category") cats, '
+                'COUNT(DISTINCT fc."业务类别") cats, '
                 'SUM(COALESCE(p."PO Paid",0)) po_paid '
-                'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE ' + where +
+                'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." WHERE ' + where +
                 ' GROUP BY 1 ORDER BY v DESC LIMIT 10')
         rows = _with_en([dict(r) for r in c.execute(tsql, params)], c)
         return jsonify({"fy": fy, "rows": rows,
@@ -1038,13 +1137,15 @@ def contracts_csv():
 
 
 # -------------------------------------------------------------------- detail
-# Detail 页大表格：区域 / 公司 / 类别 / 供应商 / 采购方法 / 说明 / PRPO金额 / PO Paid
+# Detail 页大表格：区域 / 城市 / 公司 / Category / Sub-Category / 业务子类别~3 / 业务类别 / ...
 # 每列都可搜索（LIKE）、筛选（多选取值 / 数值区间）、排序；三级树 + 全集合计，不分页。
 DETAIL_TEXT = {
     "region": "Region", "city": "City", "company": "Company",
-    # 业务类别1/2/3 + 部门类别：来自 dim_fc_category（按 prpo单号 1:1 JOIN）
-    "cat1": "Business Category 1", "cat2": "Business Category 2",
-    "cat3": "Business Category 3", "deptcat": "Department Category",
+    # 采购类目/子类目：沿用看板既有口径（子类目走 dim_agg 聚合值）
+    "category": "Category", "sub": "Sub-Category",
+    # 业务子类别/2/3 + 业务类别：来自 dim_fc_category（按 prpo单号 1:1 JOIN）
+    "cat1": "Business Sub-category", "cat2": "Insurance Category",
+    "cat3": "Internal Purchase", "deptcat": "Business Category",
     # 表头短名（显示名以 board.js 的 DT_COLS 为准，这里只作语义标注）
     "supplier": "Supplier", "method": "Method",
     # 豁免理由 / 单一来源理由 两列互斥（FY2627 同时非空 0 条），合并成一列
@@ -1060,11 +1161,14 @@ DETAIL_EXPR = {
     # 不用再 JOIN fct_company_location；城市是区域的下级、公司的上级（五级树）
     "city": 'p."City_cn"',
     "company": 'p."Company_cn"',
-    # 业务类别1/2/3 + 部门类别：dim_fc_category 按 prpo单号 1:1 JOIN（46321/46321 命中）
-    "cat1": 'fc."业务类别1"',
-    "cat2": 'fc."业务类别2"',
-    "cat3": 'fc."业务类别3"',
-    "deptcat": 'fc."部门类别"',
+    # 采购类目/子类目：与全站筛选口径一致，子类目显示聚合值
+    "category": 'p."Category"',
+    "sub": SUB_EXPR,
+    # 业务子类别/2/3 + 业务类别：dim_fc_category 按 prpo单号 1:1 JOIN（46321/46321 命中）
+    "cat1": 'fc."业务子类别"',
+    "cat2": 'fc."保险类别"',
+    "cat3": 'fc."是否内部采购"',
+    "deptcat": 'fc."业务类别"',
     "supplier": 'p."Supplier_cn"',
     "method": 'p."Procurement Method"',
     # 豁免单一来源的理由 与 单一来源采购理由 不会同时出现，合并一列：
@@ -1195,7 +1299,7 @@ def detail():
             'GROUP BY 1, 2, 3 ORDER BY 1, 2, 6 DESC'
             % (DETAIL_EXPR["region"], DETAIL_EXPR["city"], DETAIL_EXPR["company"],
                DETAIL_EXPR["amount"], DETAIL_EXPR["paid"], base), params)]
-        # 业务类别/部门类别为普通显示列，不再有第四级类目分组（Region→City→Company→明细）
+        # 业务类别/业务类别为普通显示列，不再有第四级类目分组（Region→City→Company→明细）
         for group in (rt, yt, ct):
             for r in group:
                 r["region"] = r["region"] or ""
@@ -1302,11 +1406,12 @@ def geo():
                                "city": r["city"], "abbr": r["abbr"] or k}
             return out, meta
 
-        cat_sql = 'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE %s'
+        cat_sql = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                   'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." WHERE %s')
         bubble_sql = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
                       'LEFT JOIN loc ON loc.company=p."Company_cn" WHERE %s')
-        cats, _ = sums(('p."Category" k', cat_sql), where, params)
-        pcats, _ = sums(('p."Category" k', cat_sql), pwhere, pparams)
+        cats, _ = sums(('COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') k', cat_sql), where, params)
+        pcats, _ = sums(('COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') k', cat_sql), pwhere, pparams)
         # 公司列表不能吃 company 自己的筛选：否则勾一家后列表只剩这一家，无法继续多选。
         # 其它全局筛选（区域 / 类别 / 支出类型…）照常生效。
         args_nc = MultiDict((k, v) for k, v in request.args.items(multi=True) if k != "company")
@@ -1320,8 +1425,8 @@ def geo():
                                if k != "category")
         where_ac, params_ac = _scope(args_nocat, fy)
         pwhere_ac, pparams_ac = (_scope(args_nocat, pfy) if pfy else (None, None))
-        cats_all, _ = sums(('p."Category" k', cat_sql), where_ac, params_ac)
-        pcats_all, _ = sums(('p."Category" k', cat_sql), pwhere_ac, pparams_ac)
+        cats_all, _ = sums(('COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') k', cat_sql), where_ac, params_ac)
+        pcats_all, _ = sums(('COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') k', cat_sql), pwhere_ac, pparams_ac)
 
         def rows(a, b, key, meta=None):
             out = []

@@ -30,10 +30,10 @@ function chk(n,c,e){if(c){PASS++;console.log('  OK  '+n);}else{FAIL++;console.lo
   chk('弹窗有自然语言输入框', await p.$('#mRuleNL')!==null);
   chk('有编译提示', await p.$('#mCompileHint')!==null);
   // 输入自然语言，等预览
-  await p.evaluate(()=>{const t=document.getElementById('mRuleNL');t.value='供应商为华晨宝马的，业务类别3都归为厂家采购';t.dispatchEvent(new Event('input'));});
+  await p.evaluate(()=>{const t=document.getElementById('mRuleNL');t.value='供应商为华晨宝马的，是否厂家采购都归为是';t.dispatchEvent(new Event('input'));});
   await p.waitForFunction(()=>{const p=document.getElementById('mRulePreview');return p&&p.style.display==='block'&&/规则理解为/.test(p.textContent);},{timeout:8000}).catch(()=>{});
   const pv=await p.evaluate(()=>document.getElementById('mRulePreview').textContent);
-  chk('自然语言实时编译预览', /当.*供应商名称.*包含.*华晨宝马.*业务类别3/.test(pv), pv.slice(0,100));
+  chk('自然语言实时编译预览', /当.*供应商名称.*包含.*华晨宝马.*是否厂家采购/.test(pv), pv.slice(0,100));
 
   chk('全程无 JS 报错', errs.length===0, errs.slice(0,2).join(' | '));
   await b.close();

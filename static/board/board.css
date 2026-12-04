@@ -310,6 +310,28 @@ body{ padding-left:var(--nav-w); }
 .fdrop.has .fd-val{ color:var(--navy); }
 .fdrop.has .fd-btn{ border-color:#A9BFD8; background:#F3F7FC; }
 .fdrop.has .fd-name{ color:#5E7FA3; }
+/* 全局布尔切换（是否内部采购 / 是否厂家采购）：小药丸拨动开关，默认「否」 */
+.pill-toggle{
+  display:flex; align-items:center; gap:8px; min-height:32px;
+  background:transparent; border:0; padding:2px 4px; cursor:pointer; color:var(--ink);
+}
+.pill-toggle .pt-name{ font-size:10.5px; color:#7D8797; line-height:1.2; white-space:nowrap; }
+.pill-toggle .pt-track{
+  position:relative; width:48px; height:22px; border-radius:11px;
+  background:#C8CFDA; flex:none; transition:background .15s ease;
+}
+.pill-toggle .pt-label{
+  position:absolute; top:4px; right:6px; font-size:10.5px; font-weight:700;
+  color:#64748B; line-height:14px; pointer-events:none;
+}
+.pill-toggle .pt-thumb{
+  position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%;
+  background:#fff; box-shadow:0 1px 3px rgba(16,28,48,.30); transition:transform .15s ease;
+}
+.pill-toggle.on .pt-track{ background:var(--blue); }
+.pill-toggle.on .pt-thumb{ transform:translateX(26px); }
+.pill-toggle.on .pt-label{ right:auto; left:6px; color:#fff; }
+.dt-toggles{ display:flex; align-items:center; gap:12px; flex:none; }
 
 .fpop{
   position:absolute; z-index:40; left:0; top:calc(100% + 4px);
@@ -765,7 +787,11 @@ body.drawer-open{ overflow:hidden; }
 /* 只拉长类别卡（默认比右侧热力卡矮 60px 左右）；热力卡保持自身高度，
    展开子类别把类别卡撑高时，不至于让右侧矩阵下面空一大片 */
 #catCard{ align-self:stretch; }
-.cd-wrap{ padding:1px 8px 10px; overflow:auto; flex:1 1 auto; min-height:0; }
+/* 展开部门后表格在卡片内滚动：隐藏滚动条，避免经典滚动条挤占列宽让表格横向跳动；
+   overscroll 阻止滚到边界时带动整页滚动（页面上的图表会跟着位移） */
+.cd-wrap{ padding:1px 8px 10px; overflow:auto; flex:1 1 auto; min-height:0;
+  scrollbar-width:none; -ms-overflow-style:none; overscroll-behavior:contain; }
+.cd-wrap::-webkit-scrollbar{ width:0; height:0; display:none; }
 .cd-tbl{ width:100%; border-collapse:collapse; table-layout:fixed; font-size:12.5px; }
 .cd-tbl thead th{
   text-align:left; font-weight:600; color:#122745; font-size:12px;
@@ -775,12 +801,12 @@ body.drawer-open{ overflow:hidden; }
 .cd-tbl thead th:first-child{ padding-left:8px; }
 .cd-tbl thead th.num{ text-align:right; }
 .cd-tbl th:nth-child(1){ width:18%; }
-.cd-tbl th:nth-child(2){ width:19%; }
-.cd-tbl th:nth-child(3){ width:8%; }
-.cd-tbl th:nth-child(4){ width:8%; }
-.cd-tbl th:nth-child(5){ width:14%; }
-.cd-tbl th:nth-child(6){ width:13%; }
-.cd-tbl th:nth-child(7){ width:20%; }
+.cd-tbl th:nth-child(2){ width:20%; }
+.cd-tbl th:nth-child(3){ width:10%; }
+.cd-tbl th:nth-child(4){ width:10%; }
+.cd-tbl th:nth-child(5){ width:15%; }
+.cd-tbl th:nth-child(6){ width:14%; }
+.cd-tbl th:nth-child(7){ width:13%; }
 #catQ{ width:132px; }
 .cd-tbl tbody td{
   padding:7px 7px; border-bottom:1px solid var(--line-2); color:var(--ink-2);
@@ -1036,15 +1062,15 @@ html.boot-other #pgOverview, html.boot-other #kpis, html.boot-other .fbar{ displ
    窄屏横向滚动，宁可滚也不要表头被省略号吃掉 */
 .dt-tbl{ width:100%; min-width:1650px; border-collapse:separate; border-spacing:0; table-layout:fixed; font-size:12px; }
 .dt-tbl thead th{
-  position:sticky; top:0; z-index:3; height:34px; padding:0 2px 0 8px;
+  position:sticky; top:0; z-index:3; min-height:34px; padding:3px 2px 3px 8px;
   background:var(--hdr-bg); color:#122745; border:0;
   border-right:1px solid rgba(18,39,71,.12); border-bottom:1px solid var(--hdr-line);
-  font-size:12px; font-weight:600; text-align:left; white-space:nowrap;
+  font-size:12px; font-weight:600; text-align:left; white-space:normal;
 }
 .dt-tbl thead th:last-child{ border-right:0; }
 .dt-th{ display:flex; align-items:center; gap:4px; }
 .dt-sort{ flex:1 1 auto; min-width:0; cursor:pointer; user-select:none;
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  overflow:visible; white-space:normal; line-height:1.15; }
 .dt-sort:hover{ color:#0E385E; }
 .dt-arrow{ display:inline-block; width:8px; font-size:9px; color:#5B6473; }
 /* 列头筛选：18px 描边小方块 + 矢量漏斗（11-26 换掉原来那枚淡到看不见的 ▾ 字形） */

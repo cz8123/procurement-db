@@ -1,0 +1,42 @@
+{
+  "version": "v20261203_baseline",
+  "created_at": "2026-12-03 12:57:15",
+  "db": "d:\\code\\采购数据库建设\\procurement.db",
+  "data_fingerprint": "d8d0e7a1682c82164848001fffea11856350297fe0e3306ef6cf17a03931fa7f",
+  "code_fingerprint": "2e1026c932b644c103f0007f84f87e809a789dd5459ba1e107209634785a3204",
+  "rules_hash": "9b34c1a0882699e242ea1639327a04a99a1a42a35ce30d301e665e9d015de79f",
+  "train_rows": 14378,
+  "rules": 2,
+  "company": 63,
+  "authoritative_marks": [
+    "样本",
+    "手动"
+  ],
+  "predictor": "maint_engine.feature_of + rules + kNN(cosine-lite, cap 95%)",
+  "eval": {
+    "业务类别1": {
+      "accuracy": 0.741,
+      "coverage": 0.9993,
+      "baseline_accuracy": 0.1588,
+      "lift": 0.5817
+    },
+    "业务类别2": {
+      "accuracy": 1.0,
+      "coverage": 1.0,
+      "baseline_accuracy": 0.878,
+      "lift": 0.122
+    },
+    "业务类别3": {
+      "accuracy": 1.0,
+      "coverage": 1.0,
+      "baseline_accuracy": 1.0,
+      "lift": 0.0
+    },
+    "部门类别": {
+      "accuracy": 0.8148,
+      "coverage": 0.9993,
+      "baseline_accuracy": 0.2754,
+      "lift": 0.5388
+    }
+  }
+}

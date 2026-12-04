@@ -120,8 +120,9 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     chk('浮层标题写明作用范围', /Filters affecting this visual/.test(pop.head), pop.head);
     chk('列出切片器（财年 / 币种）', pop.groups.indexOf('Slicers') >= 0 &&
       pop.rows.some(r => /^Fiscal year=FY/.test(r)) && pop.rows.some(r => /^Currency=/.test(r)), pop.rows);
-    chk('列出页面筛选（Category，且标为本图造成）',
-      pop.groups.indexOf('Filters') >= 0 && pop.rows.some(r => /^Category=/.test(r)) && pop.mine === 1,
+    chk('列出页面筛选（Business Category，且标为本图造成）',
+      pop.groups.indexOf('Filters') >= 0 &&
+      pop.rows.some(r => /^Business Category=/.test(r)) && pop.mine === 1,
       { rows: pop.rows, mine: pop.mine });
     chk('浮层有实际尺寸（不是空壳）', pop.box.w > 200 && pop.box.h > 80, pop.box);
     await page.evaluate(() => document.body.click());
@@ -150,9 +151,9 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
 
     await page.evaluate(() => document.getElementById('chPareto')
       .closest('.card').querySelector('.v-back').click());
-    await waitFor(page, () => /^Category Spend/.test(document.getElementById('pTitle').textContent),
+    await waitFor(page, () => /Business Category Spend/.test(document.getElementById('pTitle').textContent),
       8000, 'back to category');
-    chk('上钻回类别层', /^Category Spend/.test(
+    chk('上钻回业务类别层', /Business Category Spend/.test(
       await page.evaluate(() => document.getElementById('pTitle').textContent)));
 
     /* 第 4 步留下的 category 筛选只命中 1 行，展开测试要先清掉 */
@@ -160,40 +161,44 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, 'reset before expand');
     await sleep(600);
 
-    console.log('=== 5. 类目明细：展开所有下一级 ===');
-    const anyOpen = () => page.evaluate(() =>
-      document.querySelectorAll('#chCat .cd-subrow').length);
-    chk('默认折叠（没有子类别行）', (await anyOpen()) === 0, await anyOpen());
+    console.log('=== 5. 类目明细：业务类别 → 业务子类别 展开/上钻 ===');
+    const cdN = await page.evaluate(async () => {
+      const d = await (await fetch('/api/board/data?cur=RMB')).json();
+      return { rows: (d.catdetail.rows || []).length, depts: (d.catdetail.deptTotals || []).length };
+    });
+    chk('默认折叠（没有业务子类别 行）', await count(page, '#chCat .cd-row') === 0 &&
+      await count(page, '#chCat tr.cd-dept') === cdN.depts, await count(page, '#chCat .cd-row'));
+    chk('类别明细是七列两层表', await page.evaluate(() => {
+      const h = [...document.querySelectorAll('#chCat thead th')].map(e => e.textContent.trim());
+      return h.length === 7 && h[0] === 'Business Category' && h[1] === 'Business Sub-category';
+    }));
     await page.evaluate(() => document.querySelector('.v-exp').click());
-    await waitFor(page, () => document.querySelectorAll('#chCat .cd-subrow').length > 0,
-      5000, 'expand all');
+    await waitFor(page, n => document.querySelectorAll('#chCat .cd-row').length === n,
+      5000, 'expand all', cdN.rows);
     const expanded = await page.evaluate(() => ({
-      subrows: document.querySelectorAll('#chCat .cd-subrow').length,
+      rows: document.querySelectorAll('#chCat .cd-row').length,
       disabled: document.querySelector('.v-exp').disabled
     }));
-    chk('一次展开所有有子类别的行', expanded.subrows > 1, expanded);
+    chk('一次展开所有部门', expanded.rows === cdN.rows, expanded);
     chk('全展开后按钮置灰（无可展开项）', expanded.disabled === true, expanded.disabled);
 
-    /* 展开态必须有对应的「上钻」把它们收回去（否则只能一个个点 −） */
+    /* 展开态必须有对应的上钻把它们收回去 */
     const upAfter = await page.evaluate(() => {
-      const c = document.getElementById('chCat').closest('.card');
-      const u = c.querySelector('.v-back');
+      const u = document.getElementById('chCat').closest('.card').querySelector('.v-back');
       return { hidden: u.hidden, title: u.title };
     });
     chk('展开后出现上钻按钮', upAfter.hidden === false && /collapse/.test(upAfter.title), upAfter);
     await page.evaluate(() => document.getElementById('chCat')
       .closest('.card').querySelector('.v-back').click());
-    await waitFor(page, () => document.querySelectorAll('#chCat .cd-subrow').length === 0,
+    await waitFor(page, () => document.querySelectorAll('#chCat .cd-row').length === 0,
       5000, 'collapse all');
     const collapsed = await page.evaluate(() => {
       const c = document.getElementById('chCat').closest('.card');
-      return {
-        subrows: document.querySelectorAll('#chCat .cd-subrow').length,
+      return { rows: document.querySelectorAll('#chCat .cd-row').length,
         upHidden: c.querySelector('.v-back').hidden,
-        expDisabled: c.querySelector('.v-exp').disabled
-      };
+        expDisabled: c.querySelector('.v-exp').disabled };
     });
-    chk('上钻一次收起全部子类别', collapsed.subrows === 0, collapsed);
+    chk('上钻一次收起全部部门', collapsed.rows === 0, collapsed);
     chk('收起后上钻隐藏、展开按钮恢复可用',
       collapsed.upHidden === true && collapsed.expDisabled === false, collapsed);
 

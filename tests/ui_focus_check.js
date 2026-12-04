@@ -231,7 +231,8 @@ async function waitFor(pg, fn, timeout, label) {
       hidden: document.querySelector('.v-back[data-clear=expense]').hidden,
       income: document.querySelectorAll('.v-back:not([hidden])').length
     }));
-    chk('点返回后筛选清空（chips 空）', dback.chips === '', dback.chips);
+    chk('点返回后只清图内筛选、保留全局默认',
+      !/Expense Type/.test(dback.chips), dback.chips);
     chk('点返回后按钮隐藏', dback.hidden === true);
     chk('返回后没有残留可见按钮', dback.income === 0, dback.income);
 

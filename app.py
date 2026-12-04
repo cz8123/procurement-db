@@ -69,7 +69,7 @@ TABLE_LABELS = {
     "dim_exception_reason": ("豁免理由", "单一来源 / 豁免理由字典"),
     "dim_expense_type": ("支出类型", "支出类型（CAPEX / OPEX 等）"),
     "dim_supplier_alias": ("供应商别名", "供应商名称变体 → 规范名（空格/大小写/标点归并）"),
-    "dim_fc_category": ("业务分类(FC)", "PRPO 全量单号 → 部门类别/业务类别1/2/3（清洁版14378标「原始」+ 供应商/说明推断其余带匹配度）+ PRPO 部门/说明/供应商/提交日期"),
+    "dim_fc_category": ("业务分类(FC)", "PRPO 全量单号 → 业务类别/业务子类别/2/3（样本行标「样本」+ 其余推断带百分比匹配度）+ PRPO 部门/说明/供应商/提交日期"),
     # 事实 / 交易表
     "fct_supplier": ("供应商列表", "供应商准入 / 资格提交记录（事实表）"),
     "fct_preapproval": ("集采前置审批", "集采项目前置审批单"),
@@ -783,7 +783,7 @@ def api_maint_rule_save():
     ok, err = maint_engine.validate_rule(rule or {})
     if not ok:
         return jsonify({"ok": False, "error": err}), 400
-    board = (body.get("board") or "业务类别1").strip()
+    board = (body.get("board") or "业务子类别").strip()
     con = maint_engine.con_open()
     try:
         if board not in maint_engine.categories_of(con):
@@ -835,16 +835,38 @@ def api_maint_rule_toggle(rid):
 
 @app.route("/api/maint/adjust", methods=["POST"])
 def api_maint_adjust():
-    """人工调整单行业务类别：即时生效 + 持久化训练样本。"""
+    """人工调整单行类别（业务子类别/2/3 + 业务类别）：即时生效 + 持久化训练样本。
+
+    只把 body 中实际提供的类别标为「手动」并写回；未提供/留空的类别不动。
+    """
     body = request.get_json(force=True, silent=True) or {}
     ref = (body.get("ref_no") or "").strip()
-    c1 = (body.get("cat1") or "").strip()
-    c2 = (body.get("cat2") or "").strip()
-    if not ref or not c1:
-        return jsonify({"ok": False, "error": "单号与业务类别1必填"}), 400
+    if not ref:
+        return jsonify({"ok": False, "error": "单号必填"}), 400
+    # 收集本次提供的类别（含动态业务子类别N + 业务类别）
+    cats, changed = {}, []
+    for cname, key in (("业务子类别", "cat1"), ("保险类别", "cat2"),
+                       ("是否内部采购", "cat3"), ("是否厂家采购", "cat4"),
+                       ("业务类别", "deptcat")):
+        if key in body:
+            cats[cname] = str(body.get(key) or "").strip()
+            if cats[cname]:
+                changed.append(cname)
+    if not changed:
+        return jsonify({"ok": False, "error": "至少填写一个类别"}), 400
     con = maint_engine.con_open()
     try:
-        ok, msg = maint_engine.save_sample(con, ref, c1, c2, source="manual")
+        # 未提供 cat1/cat2 时，从库里读当前值补齐，避免训练集写入空类别
+        cur = con.execute(
+            'SELECT "业务子类别","保险类别" FROM dim_fc_category WHERE "prpo单号"=?',
+            (ref,)).fetchone()
+        if cur:
+            cats.setdefault("业务子类别", str(cur["业务子类别"] or "").strip())
+            cats.setdefault("保险类别", str(cur["保险类别"] or "").strip())
+        c1 = cats.get("业务子类别", "")
+        c2 = cats.get("保险类别", "")
+        ok, msg = maint_engine.save_sample(
+            con, ref, c1, c2, source="manual", cats=cats, changed=changed)
         return jsonify({"ok": ok, "msg": msg})
     finally:
         con.close()
@@ -1257,6 +1279,26 @@ def _build_where(cols, coltype, search, filters):
             continue
         qc = db.qid(col)
         is_num = _is_num_type(coltype.get(col))
+        if op == "datepart":
+            # 日期列按财年/自然年/月份筛选：借 dash_calendar 折算（财年 7 月起），
+            # 用子查询避免改动 api_rows / api_col_values / api_export 的 FROM
+            d = f.get("date") or {}
+            sub, dp = [], []
+            for key, dcol in (("fy", "FiscalYearName"), ("year", "Year"),
+                              ("month", "MonthNumber")):
+                vals = d.get(key) or []
+                if not isinstance(vals, (list, tuple)):
+                    vals = [vals]
+                vals = [str(v) for v in vals if v not in (None, "")]
+                if vals:
+                    sub.append(f'cal."{dcol}" IN ({",".join("?" * len(vals))})')
+                    dp.extend(vals)
+            if sub:
+                clauses.append(
+                    f"substr({qc},1,10) IN (SELECT cal.\"Date\" FROM dash_calendar cal "
+                    f"WHERE {' AND '.join(sub)})")
+                params.extend(dp)
+            continue
         if op == "empty":
             clauses.append(f"({qc} IS NULL OR {qc} = '')")
         elif op == "notempty":
@@ -1442,6 +1484,51 @@ def api_col_values(table):
         con.close()
 
 
+@app.route("/api/tables/<table>/date-options")
+def api_date_options(table):
+    """日期列的财年/自然年/月份候选：只统计该列实际出现的日期，并随其它筛选级联。"""
+    if not _readable(table):
+        return jsonify({"error": "未知表"}), 404
+    col = (request.args.get("col") or "").strip()
+    con = get_con()
+    try:
+        if not con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dash_calendar'"
+        ).fetchone():
+            return jsonify({"fy": [], "year": [], "month": [], "supported": False,
+                            "error": "缺少 dash_calendar 日期表，请先重建看板"})
+        info = con.execute(f"PRAGMA table_info({db.qid(table)})").fetchall()
+        if col not in [r["name"] for r in info]:
+            return jsonify({"error": "未知字段"}), 400
+        all_cols = [r["name"] for r in info]
+        coltype = {r["name"]: r["type"] for r in info}
+        try:
+            filters = json.loads(request.args.get("filters") or "[]")
+        except Exception:
+            filters = []
+        search = (request.args.get("search") or "").strip()
+        other = [f for f in (filters or []) if f.get("col") != col]
+        base_where, base_params = _build_where(all_cols, coltype, search, other)
+        base_sql = base_where.replace(" WHERE ", " AND ", 1) if base_where else ""
+        qc, tn = db.qid(col), db.qid(table)
+        cond = (f"substr({qc},1,10)=cal.\"Date\" AND {qc} IS NOT NULL "
+                f"AND {qc}!=''" + base_sql)
+        out = {"supported": True}
+        for key, dcol, order in (("fy", "FiscalYearName", "1 ASC"),
+                                 ("year", "Year", "1 DESC"),
+                                 ("month", "MonthNumber", "CAST(v AS INTEGER) ASC")):
+            rows = con.execute(
+                f'SELECT cal."{dcol}" v, COUNT(*) n FROM {tn} '
+                f'JOIN dash_calendar cal ON {cond} GROUP BY 1 ORDER BY {order}',
+                base_params).fetchall()
+            out[key] = [{"v": str(r["v"]), "n": r["n"]} for r in rows]
+        return jsonify(out)
+    except sqlite3.Error as e:
+        return jsonify({"error": str(e)}), 500
+    finally:
+        con.close()
+
+
 # ---------------------------------------------------------------------------
 # 导出当前视图为 CSV（应用当前的搜索 / 列筛选 / 排序 / 列选择）
 # ---------------------------------------------------------------------------
@@ -1575,27 +1662,31 @@ def api_update(table, pk):
     except sqlite3.Error as e:
         con.close()
         return jsonify({"ok": False, "error": str(e)}), 400
-    # 业务分类表手动改任一业务类别N → 该类别匹配度设100%、该行加入训练集
+    # 业务分类表手动改任一类别字段 → 该行入训练集，改动类别匹配度标「手动」
     auto_note = None
-    if table == "dim_fc_category" and any(
-            str(k).startswith("业务类别") and str(k)[len("业务类别"):].isdigit() for k in keys):
+    _CAT_COLS = ("业务子类别", "保险类别", "是否内部采购", "是否厂家采购", "业务类别")
+    _is_cat = lambda k: (str(k) in _CAT_COLS or
+                         (str(k).startswith("业务子类别") and
+                          str(k)[len("业务子类别"):].isdigit()))
+    if table == "dim_fc_category" and any(_is_cat(k) for k in keys):
         try:
             fcols = [r["name"] for r in con.execute('PRAGMA table_info(dim_fc_category)').fetchall()]
-            catcols = [c for c in fcols if str(c).startswith("业务类别")
-                       and str(c)[len("业务类别"):].isdigit()]
+            catcols = [c for c in fcols if _is_cat(c)]
             row = con.execute(
                 'SELECT "prpo单号",%s FROM dim_fc_category WHERE "id"=?'
                 % ",".join('"%s"' % c for c in catcols), (pk,)).fetchone()
             if row:
                 cats = {c: (row[c] or "").strip() for c in catcols}
-                cat1 = cats.get("业务类别1", "")
-                cat2 = cats.get("业务类别2", "")
+                changed = [k for k in keys if _is_cat(k)]   # 只标记本次实际改动的类别
+                cat1 = cats.get("业务子类别", "")
+                cat2 = cats.get("保险类别", "")
                 if any(str(cats.get(k, "")) for k in catcols):
                     ok, msg = maint_engine.save_sample(
-                        con, row["prpo单号"], cat1, cat2, source="manual", cats=cats)
+                        con, row["prpo单号"], cat1, cat2, source="manual",
+                        cats=cats, changed=changed)
                     auto_note = msg if ok else ("未入训练样本：" + msg)
                 else:
-                    auto_note = "业务类别全空，未入训练集"
+                    auto_note = "类别全空，未入训练集"
         except Exception as e:
             auto_note = "训练样本写入跳过：" + str(e)
     con.close()
@@ -1737,9 +1828,10 @@ def _import_steps(table, data, filename, mode, fields, add_missing):
                     new_nos = [str(r[pk_idx]) for r in rep["valid_rows"]
                                if pk_idx is not None and plan["new"]] if pk_idx is not None else []
                     if new_nos:
-                        mr = maint_engine.auto_maintain_category(
-                            con, trigger="单表导入:%s" % table, ref_nos=new_nos)
-                        auto_note = "自动维护 %d 行，补 %d 行" % (mr.get("scanned", 0), mr.get("applied", 0))
+                        mr = maint_engine.sync_new_fc_rows(
+                            con, new_nos, trigger="单表导入:%s" % table)
+                        auto_note = "FC新行 %d，补类别 %d，类别2校正 %d" % (
+                            mr.get("inserted", 0), mr.get("maintained", 0), mr.get("cat2_fixed", 0))
                 except Exception as e:
                     auto_note = "自动维护跳过：" + str(e)
 
@@ -2181,10 +2273,10 @@ def _batch_import_steps(path, tables, mode, fields):
                             new_nos = [str(r[pk_idx]) for r in rep["valid_rows"]
                                        if pk_idx is not None] if pk_idx is not None else []
                             if new_nos:
-                                mr = maint_engine.auto_maintain_category(
-                                    con, trigger="批量导入:%s" % table, ref_nos=new_nos)
-                                auto_note = "自动维护 %d 行，补 %d 行" % (
-                                    mr.get("scanned", 0), mr.get("applied", 0))
+                                mr = maint_engine.sync_new_fc_rows(
+                                    con, new_nos, trigger="批量导入:%s" % table)
+                                auto_note = "FC新行 %d，补类别 %d，类别2校正 %d" % (
+                                    mr.get("inserted", 0), mr.get("maintained", 0), mr.get("cat2_fixed", 0))
                         except Exception as e:
                             auto_note = "自动维护跳过：" + str(e)
                     c = rep["counts"]
