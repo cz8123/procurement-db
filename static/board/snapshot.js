@@ -44,10 +44,7 @@
   var FILTER_FIELD = { category: 'deptcat', exempt_reason: 'exc', single_reason: 'ssr',
                        internal: 'cat3', oemp: 'oemp' };
   function pass(r, f) {
-    /* Closed=是 的公司都是内部采购，跳过默认的 Internal=否 */
-    var closedOn = (f.closed || []).indexOf('是') >= 0;
     for (var k in f) {
-      if (k === 'internal' && closedOn && f[k].indexOf('否') >= 0) continue;
       var v = r[FILTER_FIELD[k] || k];
       if (f[k].indexOf(v) < 0) return false;
     }
@@ -641,9 +638,7 @@
 
   function detailPass(r, sp, fy, f, skip) {
     if (r.fy !== fy) return false;
-    var closedOn = (f.closed || []).indexOf('是') >= 0;
     for (var k in f) {
-      if (k === 'internal' && closedOn && f[k].indexOf('否') >= 0) continue;
       var field = FILTER_FIELD[k] || k;
       if (f[k].indexOf(r[field]) < 0) return false;
     }

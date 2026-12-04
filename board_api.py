@@ -287,9 +287,6 @@ def _filters(args, direct_fc=False):
     """direct_fc: 调用方的 FROM 已 LEFT JOIN dim_fc_category fc，可直接用 fc.列 判定，
     省掉每个筛选条件一次 46k 行的单号子查询（/data 走这条快路径）。"""
     parts, params = [], []
-    # Closed 公司都是内部公司：拨 Closed=Yes 时不再用默认 Internal=No 把它筛掉
-    closed_vals = [v for v in args.getlist("closed") if v not in ("", None)]
-    closed_on = (closed_vals or ["否"])[0] in ("是", "Yes", "yes", "YES", "1", "true")
     for key, col in FILTERS.items():
         if key == "category":
             continue          # 全局类别口径是业务类别，走下面的单号子查询
@@ -307,8 +304,6 @@ def _filters(args, direct_fc=False):
         # 看板默认排除内部采购 / 厂家采购：不传参时按「否」处理（与前端药丸默认态一致）
         if key in ("internal", "oemp") and not vals:
             vals = ["否"]
-        if key == "internal" and closed_on and vals == ["否"]:
-            continue
         if vals:
             ph = ",".join("?" * len(vals))
             if direct_fc:
@@ -319,13 +314,12 @@ def _filters(args, direct_fc=False):
             params.extend(vals)
     # Closed 公司开关：dim_company_map."Closed" 为空视为「否」，默认筛「否」保持全量；
     # 拨到「是」时只保留 Closed=是 的供应商（Company 与 Supplier_cn 同为「英文-中文」格式）
-    # 映射表 Company 是「英文-中文」，看板 Supplier_cn 是「中文-英文」：按中文段精确对应
+    # Closed 是公司/门店口径：映射表 CompanyAbbreviation ↔ 看板 Company_cn（不是供应商全名）
     cm = ('EXISTS (SELECT 1 FROM dim_company_map m '
           'WHERE UPPER(TRIM(COALESCE(m."Closed",""))) IN (\'YES\',\'是\',\'1\',\'TRUE\') '
-          'AND SUBSTR(m."Company", INSTR(m."Company",\x27-\x27)+1) = '
-          'CASE WHEN INSTR(p."Supplier_cn",\x27-\x27)>0 THEN '
-          'SUBSTR(p."Supplier_cn", 1, INSTR(p."Supplier_cn",\x27-\x27)-1) '
-          'ELSE p."Supplier_cn" END)')
+          'AND m."CompanyAbbreviation"=p."Company_cn")')
+    closed_vals = [v for v in args.getlist("closed") if v not in ("", None)]
+    closed_on = (closed_vals or ["否"])[0] in ("是", "Yes", "yes", "YES", "1", "true")
     parts.append(cm if closed_on else 'NOT ' + cm)
     # 「理由」只存在于 fct_prpo（dash_po 无此列）：用单号子查询接入，避免每次查询都 JOIN
     for key, col in REASON_FILTERS.items():

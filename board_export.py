@@ -65,10 +65,7 @@ SELECT dash_po."No.",dash_po."Date",dash_po."FY",dash_po."Company_cn",dash_po."R
        fc."业务子类别", fc."保险类别", fc."是否内部采购", fc."业务类别", fc."是否厂家采购",
        CASE WHEN EXISTS (SELECT 1 FROM dim_company_map m
               WHERE UPPER(TRIM(COALESCE(m."Closed",""))) IN ('YES','是','1','TRUE') AND
-              SUBSTR(m."Company", INSTR(m."Company",'-')+1) =
-              CASE WHEN INSTR(dash_po."Supplier_cn",'-')>0 THEN
-                   SUBSTR(dash_po."Supplier_cn", 1, INSTR(dash_po."Supplier_cn",'-')-1)
-                   ELSE dash_po."Supplier_cn" END) THEN '是' ELSE '否' END
+              m."CompanyAbbreviation"=dash_po."Company_cn") THEN '是' ELSE '否' END
 FROM dash_po
 LEFT JOIN dim_fc_category fc ON fc."prpo单号" = dash_po."No."
 LEFT JOIN fct_prpo f ON f."表单编号" = dash_po."No."

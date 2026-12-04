@@ -126,7 +126,7 @@ async function waitFor(pg, fn, timeout, label) {
     chk('PO 实付与库一致', k0.poSpend === fmtM(kv('poSpend').v), k0.poSpend);
     chk('单据数与库一致', k0.txn === fmtI(kv('txn').v), k0.txn);
     chk('供应商数与库一致', k0.suppliers === fmtI(kv('suppliers').v), k0.suppliers);
-    chk('门店 52', k0.stores === '52', k0.stores);
+    chk('门店数与库一致', k0.stores === fmtI(kv('stores').v), k0.stores);
     chk('中位周期按天', /\bd$/.test(k0.days || ''), k0.days);
     chk('帕累托柱数 = API 业务类别数',
       await count('#chPareto rect.pbar') === LD.pareto.rows.length,
