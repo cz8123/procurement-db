@@ -626,7 +626,7 @@ def sync_new_fc_rows(con, ref_nos, trigger="import"):
     # 按 12-03 口径校正保险类别：仅类别1=保险且非原始/人工标注的行
     cat2_fixed = 0
     for r in con.execute(
-            'SELECT d.id,d."说明",d."业务子类别",d."业务子类别匹配度",d."保险类别" '
+            'SELECT d.id,d."说明",d."业务子类别",d."业务子类别匹配度",d."保险类别",d."保险类别匹配度" '
             'FROM dim_fc_category d JOIN _fc_new_nos t ON t.no=d."prpo单号"').fetchall():
         if r["业务子类别"] != "保险" or str(r["业务子类别匹配度"] or "") in ("原始", "人工", "样本"):
             continue

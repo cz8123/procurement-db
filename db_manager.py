@@ -623,6 +623,10 @@ def create_indexes(con):
     for (t, col, rt, rc) in get_fks(con):
         idx = "idx_" + re.sub(r"[^0-9A-Za-z]", "_", f"{t}_{col}")
         con.execute(f"CREATE INDEX IF NOT EXISTS {qid(idx)} ON {qid(t)}({qid(col)})")
+    # 看板 Closed 公司开关：NOT EXISTS 相关子查询按 Company_cn 探测 dim_company_map，
+    # 无索引时 data 冷请求 10-15s、有索引约 1.6-2.4s。重建库时一并固化。
+    con.execute(f"CREATE INDEX IF NOT EXISTS ix_cmap_abbr "
+                f"ON {qid('dim_company_map')}({qid('CompanyAbbreviation')})")
 
 
 # ---------------------------------------------------------------------------

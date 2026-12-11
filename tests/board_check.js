@@ -718,11 +718,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
       5000, 'dept expand', kids.length);
     chk('展开部门显示业务子类别 行', await count('#chCat .cd-row') === kids.length,
       [await count('#chCat .cd-row'), kids.length]);
-    chk('卡片内滚动条隐藏且不带动整页滚动',
+    chk('卡片内滚动条隐藏且滚到边界后继续带动整页滚动',
       await page.evaluate(() => {
         const w = document.getElementById('chCat'), cs = getComputedStyle(w);
         return cs.scrollbarWidth === 'none' && cs.overflowY === 'auto' &&
-          cs.overscrollBehavior === 'contain' && w.scrollHeight > w.clientHeight;
+          cs.overscrollBehavior === 'auto' && w.scrollHeight > w.clientHeight;
       }));
     const cdKid = await num('#chCat .cd-row');
     chk('子行首行与 API 一致', cdKid.indexOf(kids[0].k) >= 0, [cdKid, kids[0].k]);
@@ -763,7 +763,30 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('上钻收起全部部门', await count('#chCat .cd-row') === 0 &&
       await count('#chCat tr.cd-dept') === depts.length);
     chk('类别卡无旧子类别列', await count('#chCat tr.cd-subrow') === 0 &&
-      await count('#catXbar') === 0);
+      await count('#catXbar') === 1);
+    const cxb = await page.evaluate(() => {
+      const bar = document.getElementById('catXbar');
+      if (!bar) return null;
+      const r = bar.getBoundingClientRect();
+      const head = document.querySelector('#chCat thead th').getBoundingClientRect();
+      return { btns: [...bar.querySelectorAll('.xbtn')].map(b => b.textContent.trim()),
+               aboveHead: Math.round(r.bottom) <= Math.round(head.top) + 2 };
+    });
+    chk('类别卡片有 Expand all / Collapse all 工具条（在表头上方）',
+      !!cxb && cxb.btns.join('|') === 'Expand all|Collapse all' && cxb.aboveHead, cxb);
+    await page.evaluate(() => document.querySelectorAll('#catXbar .xbtn')[0].click());
+    await waitFor(page, n => document.querySelectorAll('#chCat .cd-tog.on').length === n,
+      5000, 'category expand all', depts.length);
+    const cOn = await page.evaluate(() => ({
+      rows: document.querySelectorAll('#chCat .cd-row').length,
+      open: document.querySelectorAll('#chCat .cd-tog.on').length
+    }));
+    chk('Expand all 展开所有部门', cOn.open === depts.length && cOn.rows > cOn.open, cOn);
+    await page.evaluate(() => document.querySelectorAll('#catXbar .xbtn')[1].click());
+    await waitFor(page, () => document.querySelectorAll('#chCat .cd-row').length === 0,
+      5000, 'category collapse all');
+    chk('Collapse all 全部收起', await count('#chCat .cd-row') === 0 &&
+      await count('#chCat .cd-tog.on') === 0);
 
     console.log('=== 8.7 月度图两种图示切换 ===');
     chk('有图示切换控件', await count('#mSw button') === 2, await count('#mSw button'));

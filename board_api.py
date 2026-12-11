@@ -178,12 +178,30 @@ WARMUP_URLS = (
 WARMUP_TOP = "/api/board/top?cur=RMB"
 
 
+def _ensure_board_indexes():
+    """看板专用索引（幂等）。最关键的是 dim_company_map.CompanyAbbreviation：
+    Closed 公司开关的 NOT EXISTS 相关子查询要对 dash_po 每行探测这张 63 行小表，
+    没索引时 data 接口冷请求实测 10-15s，加了降到 1.6-2.4s。
+    放在启动预热里确保旧库/换电脑的库也自动补上，不依赖手工。 """
+    try:
+        c = con()
+        try:
+            c.execute('CREATE INDEX IF NOT EXISTS ix_cmap_abbr '
+                      'ON dim_company_map("CompanyAbbreviation")')
+            c.commit()
+        finally:
+            c.close()
+    except Exception as e:  # noqa: BLE001  表缺失时不影响启动
+        print("看板索引创建跳过：%s" % e)
+
+
 def warm_up(app, log=print):
     """把首屏默认请求跑一遍填满缓存。必须在后台线程调用（冷盘要 1-6s），
     否则 serve_forever 会被挡住。返回 (成功数, 总数, 总用时秒)。"""
     t_all = time.time()
     ok = total = 0
     client = app.test_client()
+    _ensure_board_indexes()
 
     def hit(url):
         nonlocal ok, total
@@ -668,8 +686,10 @@ def data():
         spec["top"] = tsql
         top = _with_en([dict(r) for r in c.execute(tsql, params)], c)
 
-        # 热力：列 = Top8 品类，行 = Top10 供应商
-        cols = [r["k"] for r in prow[:8]]
+        # 热力：列 = 金额前 10 的业务子类别，行 = Top10 供应商
+        ctsql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\') k, '
+                 'SUM(p."Total Price") v ' + base + ' GROUP BY 1 ORDER BY v DESC LIMIT 10')
+        cols = [r["k"] for r in c.execute(ctsql, params)]
         names = [r["k"] for r in top]
         heat = {"cols": cols, "rows": []}
         if names and cols:
@@ -677,7 +697,7 @@ def data():
             pc = ",".join("?" * len(cols))
             # 取值表达式要与上面的 COALESCE 一致，否则「Unassigned」行匹配不到 NULL
             sup_expr = 'COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\')'
-            cat_expr = 'COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\')'
+            cat_expr = 'COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\')'
             cell = {}
             hsql = ('SELECT ' + sup_expr + ' s, ' + cat_expr + ' cat, '
                     'SUM(p."Total Price") v ' + base +

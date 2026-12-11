@@ -270,11 +270,21 @@
       .slice(0, limit || 10);
   }
 
+  function topCatsOf(list, limit) {
+    var m = {};
+    list.forEach(function (r) {
+      var k = r.cat1 == null || r.cat1 === '' ? 'Unassigned' : r.cat1;
+      m[k] = (m[k] || 0) + (r.amount || 0);
+    });
+    return Object.keys(m).sort(function (a, b) { return m[b] - m[a] || (a < b ? -1 : 1); })
+      .slice(0, limit || 10);
+  }
+
   function heatOf(list, top, cats) {
     var cell = {};
     list.forEach(function (r) {
       var s = r.supplier == null || r.supplier === '' ? 'Unassigned' : r.supplier;
-      var c = r.deptcat == null || r.deptcat === '' ? 'Unassigned' : r.deptcat;
+      var c = r.cat1 == null || r.cat1 === '' ? 'Unassigned' : r.cat1;
       if (top.indexOf(s) < 0 || cats.indexOf(c) < 0) return;
       cell[s + '\u0001' + c] = (cell[s + '\u0001' + c] || 0) + (r.amount || 0);
     });
@@ -351,7 +361,7 @@
     var donut = donutOf(list);
     var methodDonut = donutOf(list, 'method', 'Unassigned');
     var top = topOf(list, 10);
-    var cats = pareto.rows.slice(0, 8).map(function (r) { return r.k; });
+    var cats = topCatsOf(list, 10);
     var heat = heatOf(list, top.map(function (r) { return r.k; }), cats);
     var rg = dateRange(list);
 

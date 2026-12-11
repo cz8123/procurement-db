@@ -188,6 +188,38 @@
     toastT = setTimeout(function () { t.classList.remove('on'); }, ms || 1800);
   }
 
+  /* 顶部刷新提示：慢请求期间常驻文案、数据落地后转绿并短暂驻留。
+     与 toast 分开：这是请求级反馈，不能被下一条 toast 顶掉。
+     延迟 180ms 才显示——热切换（缓存命中，几毫秒）不闪横幅，只有真正慢时才提示。 */
+  var fyBannerShowT = null, fyBannerHideT = null, fySwitching = false;
+  var FYB_DELAY = 180, FYB_HOLD = 1600;
+  function fyBannerSwitch(msg) {
+    var b = $('#fyBanner'); if (!b) return;
+    clearTimeout(fyBannerShowT); clearTimeout(fyBannerHideT);
+    b.classList.remove('on', 'done'); fySwitching = true;
+    /* 只有慢请求才显示：延迟到 FYB_DELAY 才挂“正在…”；期间数据回来就取消 */
+    fyBannerShowT = setTimeout(function () {
+      b.innerHTML = '<i class="fy-spin"></i><span>' + esc(msg) + '</span>';
+      b.classList.add('on');
+    }, FYB_DELAY);
+  }
+  function fyBannerDone(doneMsg) {
+    clearTimeout(fyBannerShowT);
+    var b = $('#fyBanner'); if (!b || !fySwitching) return;
+    clearTimeout(fyBannerHideT);
+    if (b.classList.contains('on')) {
+      b.innerHTML = '<i class="fy-spin">✓</i><span>' + esc(doneMsg) + '</span>';
+      b.classList.add('done');
+      fyBannerHideT = setTimeout(function () { b.classList.remove('on', 'done'); }, FYB_HOLD);
+    }
+    fySwitching = false;   // 请求已落地：即使横幅没显示过也复位
+  }
+  function fyBannerDismiss() {
+    clearTimeout(fyBannerShowT); clearTimeout(fyBannerHideT);
+    var b = $('#fyBanner'); if (!b) return;
+    b.classList.remove('on', 'done'); fySwitching = false;
+  }
+
   /* ------------------------------------------------ 提示框 */
   function showTip(html, x, y) {
     var t = $('#tip');
@@ -503,14 +535,14 @@
       if (f.parent) (kids[f.parent] = kids[f.parent] || []).push(f);
       else tops.push(f);
     });
-    bar.innerHTML = tops.map(function (f) {
+    bar.innerHTML = '<div class="fbar-slicers">' + tops.map(function (f) {
       /* 理由子段按 cond 过滤：Method 没选对应 SS 时，下拉里不该出现这一段
          （Region 的 Company 没有 cond，始终在下拉里） */
       var sub = (kids[f.k] || []).filter(function (c) {
         return !c.cond || (S.sel.method || []).indexOf(c.cond) >= 0;
       });
       return slicerHtml(f, sub);
-    }).join('') + BOOL_TOGGLES.map(function (f) {
+    }).join('') + '</div><div class="fbar-bools">' + BOOL_TOGGLES.map(function (f) {
       var on = (S.sel[f.k] || []).indexOf('是') >= 0;
       return '<button type="button" class="pill-toggle' + (on ? ' on' : '') +
         '" data-tgl="' + f.k + '" aria-pressed="' + on +
@@ -518,7 +550,7 @@
         '<span class="pt-name">' + f.name + '</span>' +
         '<span class="pt-track"><span class="pt-label">' +
         (on ? 'Yes' : 'No') + '</span><span class="pt-thumb"></span></span></button>';
-    }).join('');
+    }).join('') + '</div>';
     renderChips();
   }
 
@@ -1345,7 +1377,7 @@
 
     rows.forEach(function (r, ri) {
       var y = T + ri * ch;
-      g += '<text x="' + (L - 12) + '" y="' + (y + ch / 2 + 3.5) + '" text-anchor="end" ' +
+      g += '<text class="hrow-label" data-sup="' + esc(r.k) + '" x="' + (L - 12) + '" y="' + (y + ch / 2 + 3.5) + '" text-anchor="end" ' +
         'font-size="10" font-weight="600" fill="#1E2F4B">' + esc(truncPx(r.en || supEn(r.k), L - 28, 13)) + '</text>';
       r.vals.forEach(function (v, ci) {
         var x = L + ci * cw;
@@ -1376,7 +1408,7 @@
     });
     g += '<text x="' + bx + '" y="' + (by - 8) + '" class="t-note" font-size="10.5" fill="#1E2F4B">Amount</text>';
     g += '<text x="' + (L + (W - L - R) / 2) + '" y="' + (H - 4) +
-      '" class="t-note" text-anchor="middle" font-size="10.5" fill="#1E2F4B">Business Category</text>';
+      '" class="t-note" text-anchor="middle" font-size="10.5" fill="#1E2F4B">Business Sub-category</text>';
 
     $('#chHeat').innerHTML = svg(W, H, g);
   }
@@ -1648,8 +1680,13 @@
     if ((S.data.top || []).length) renderTop();
     updateVisualTools();
   }
-  function loadAll() {
+  /* 顶部提示：任何 loadAll 都会挂“正在刷新数据…”，数据落地转“数据已更新”；
+     财年切换传 opts.notice 覆盖为“正在切换至 X / 已切换至 X”。
+     慢请求（>180ms）才显示，热命中不闪。竞态由 seq 统一裁决。 */
+  function loadAll(opts) {
     var seq = ++S.seq;
+    var notice = (opts && opts.notice) || { busy: '正在刷新数据…', done: '数据已更新' };
+    fyBannerSwitch(notice.busy);
     /* 这次刷新是不是图内点击（高亮）造成的：不是就把高亮清掉，
        避免筛选条 / chip / 重置之后还留着上一张图的淡化形态 */
     var keepHl = S.hlFresh;
@@ -1676,7 +1713,9 @@
       loadTop();
       loadContracts();
       updateVisualTools();
+      if (seq === S.seq) fyBannerDone(notice.done);   // 数据落地：横幅转绿并短暂驻留
     }).catch(function (e) {
+      if (seq === S.seq) fyBannerDismiss();  // 失败则撤掉，不留悬挂提示
       toast('Failed to load data: ' + e.message, 4000);
       console.error(e);
     }).then(function () {
@@ -2071,7 +2110,10 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeVtPop();
     });
-    window.addEventListener('scroll', function () {
+    /* 全局滚动判定只认页面滚动：Category Details(#chCat) 等局部容器有自己的滚动，
+       不能被捕获模式一并算进来，否则内部滚动会误触发全局行为。 */
+    window.addEventListener('scroll', function (e) {
+      if (e.target !== document && e.target !== document.documentElement && e.target !== document.body) return;
       if ($('#vtPop') && !$('#vtPop').hidden) closeVtPop();
     }, true);
 
@@ -2097,7 +2139,11 @@
         if ($('#dtTo')) $('#dtTo').value = S.detail.to;
       }
       saveView();
-      loadAll();
+      var fyName = v || '全部财年';
+      loadAll({ notice: {
+        busy: '正在切换至 ' + fyName + ' · 数据刷新中…',
+        done: '已切换至 ' + fyName + ' · 数据已更新'
+      } });
     });
     $('#curSeg').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-cur]');
@@ -2140,6 +2186,19 @@
       if (i >= 0) list.splice(i, 1); else list.push(reg);
       beginHl('monthly', 'region', list);
       setSel('region', list); renderFilters(); refreshCompanyOptions(); loadAll();
+    });
+    /* 类别表头上方的「Expand all / Collapse all」：与 .v-exp / .v-back 同一口径 */
+    var cx = $('#catXbar');
+    if (cx) cx.addEventListener('click', function (e) {
+      var b = e.target.closest('.xbtn');
+      if (!b) return;
+      if (b.dataset.xall === '1') {
+        var pack = (S.data && S.data.catdetail) || {};
+        (pack.deptTotals || []).forEach(function (x) { S.catDept[x.dept] = 1; });
+      } else {
+        S.catDept = {};
+      }
+      renderCatDetails(); updateVisualTools();
     });
     $('#chCat').addEventListener('click', function (e) {
       /* 点部门行首 +/− 只展开收起子行，不触发筛选 */
@@ -2236,7 +2295,7 @@
       if (!c) return;
       var sup = c.dataset.sup, cat = c.dataset.cat;
       S.drawer.label = sup + ' · ';
-      openDrawer(supEn(sup), '', { supplier: sup, category: cat });
+      openDrawer(supEn(sup), '', { supplier: sup, cat1: cat });
     });
 
     // 悬浮提示（月度）
@@ -2298,13 +2357,21 @@
     });
     // 悬浮提示（热力 / 横条）
     $('#chHeat').addEventListener('mousemove', function (e) {
+      // 左侧供应商名称标签：显示中文全称（标签是截断的英文缩写）
+      var lab = e.target.closest('.hrow-label');
+      if (lab) {
+        showTip('<b>' + esc(lab.getAttribute('data-sup')) + '</b>' +
+          '<div style="color:#A9C0D6;margin-top:3px">Supplier</div>',
+          e.clientX, e.clientY);
+        return;
+      }
       var c = e.target.closest('.hcell');
       if (!c || !S.data) { hideTip(); return; }
       var row = S.data.heat.rows.find(function (x) { return x.k === c.dataset.sup; });
       var v = 0;
       if (row) v = row.vals[S.data.heat.cols.indexOf(c.dataset.cat)] || 0;
       showTip('<b>' + esc(c.dataset.sup) + '</b>' +
-        '<div class="tip-row"><span>Business Category</span><span>' + esc(c.dataset.cat) + '</span></div>' +
+        '<div class="tip-row"><span>Business Sub-category</span><span>' + esc(c.dataset.cat) + '</span></div>' +
         '<div class="tip-row"><span>Amount</span><span>' + money(v, 1) + '</span></div>' +
         '<div style="color:#A9C0D6;margin-top:3px">Click for details</div>',
         e.clientX, e.clientY);
@@ -2792,15 +2859,15 @@
       ]
     },
     heat: {
-      title: 'Top 10 供应商 × 业务类别',
+      title: 'Top 10 供应商 × 业务子类别',
       source: '数据来源：' + SRC.prpo + ' + ' + SRC.fc + '（按采购申请单号关联）',
       notes: [
-        '行是供应商前 10 名、列是金额前 8 个业务类别，格子＝两者的金额合计。',
+        '行是供应商前 10 名、列是金额前 10 的业务子类别，格子＝两者的金额合计。',
         '颜色越深金额越大，按当前筛选下的最大值归一化；点格子打开右侧抽屉。'
       ],
       fields: [
         ['行（供应商）', '供应商名称（归并后）', SRC.prpo],
-        ['列（业务类别）', '业务类别表里的业务类别', SRC.fc],
+        ['列（业务子类别）', '业务类别表里的业务子类别', SRC.fc],
         ['格子金额', '含增值税总价', SRC.prpo]
       ]
     },

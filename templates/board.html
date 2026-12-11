@@ -213,12 +213,23 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
              aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
       </div>
     </div>
+    <div class="xbar" id="catXbar">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3 3.2"/>
+      </svg>
+      <button type="button" class="xbtn" data-xall="1"
+              title="Expand every department in Category Details">Expand all</button>
+      <i class="xsep"></i>
+      <button type="button" class="xbtn" data-xall="0"
+              title="Collapse all departments in Category Details">Collapse all</button>
+    </div>
     <div class="cd-wrap" id="chCat"></div>
   </section>
 
   <section class="card g6" id="heatCard">
     <div class="card-h">
-      <h2>Top 10 Suppliers × Business Category</h2>
+      <h2>Top 10 Suppliers × Business Sub-category</h2>
       <div class="card-tools">
         <button class="spec-btn" data-spec="heat" title="View calculation logic">?</button>
         <span class="hint">Cell shading = spend</span>
@@ -386,6 +397,8 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
 <div class="tip" id="tip"></div>
 <div class="toast" id="toast"></div>
+<!-- 财年切换顶部提示：慢刷新期间常驻，数据落地后短暂显示再淡出 -->
+<div class="fy-banner" id="fyBanner" role="status" aria-live="polite"></div>
 
 <!-- 取值计算逻辑说明 -->
 <div class="spec-pop" id="specPop" aria-hidden="true">

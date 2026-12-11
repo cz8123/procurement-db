@@ -93,8 +93,10 @@ $PY app.py                      # BROWSER=0 可禁自动开浏览器
 - **视图只读**：`kind=view` 不进 `KNOWN_TABLES`；映射建立在事实表上。
 - **聚合表** `dim_agg_*`：`id|原始值(PK)|聚合值`；`agSave()` 是唯一写库入口；导入后 `refreshAggPending()` 驱动红点。
 - **性能勿回退**：聚合列 `WITH _m AS MATERIALIZED`；LIKE 用 `_like_esc()`+`ESCAPE '\'`；导出 `fetchmany(8000)`+按下标 `writerows`。
-- **看板缓存**：`board_api._CACHE` 以库文件 mtime 为版本号，库被改会自动失效；Detail 实时 JOIN `dim_fc_category`，类别改动**无需重建底表**，刷新即可见。离线单文件 `exports/*.html` 是静态快照，需重跑 `board_export.py` 才更新。
-- **频繁环境故障**：shell 偶发 `0xC0000005`（连 `echo` 都失败），等几分钟自愈+重试；Bash 与 PowerShell 可互换通道。
+- **看板缓存**：`board_api._CACHE` 以库文件 mtime 为版本号，库被改会自动失效；Detail 实时 JOIN `dim_fc_category`，类别改动**无需重建底表**，刷新即可见。响应缓存按参数组合存（上限 40），命中毫秒级、新组合要重算；财年/切片器切换冷请求原 10-15s。
+- **看板提速关键索引** `ix_cmap_abbr ON dim_company_map("CompanyAbbreviation")`：Closed 开关的 `NOT EXISTS` 相关子查询没它时冷请求 10-15s、有它约 1-2s（约 7 倍）。已建到生产库，并由 `board_api._ensure_board_indexes()`（warm_up 启动时）与 `db_manager.create_indexes()` 双处固化，换电脑/重建库自动补。**勿删**。
+- **顶部刷新提示**：`loadAll(opts)` 默认挂「正在刷新数据…」，财年 change 传 `opts.notice` 覆盖为「正在切换至 X」；180ms 延迟显示（热命中不闪）、落地转绿驻留 1.6s 淡出。`tests/fy_banner_check.js` 16/0。离线 `snapshot.js` 尚未同步该提示。
+- **频繁环境故障**：shell 偶发 `0xC0000005`（连 `echo` 都失败），等几分钟自愈+重试；Bash 与 PowerShell 可互换通道。用户常开着自己的 Chrome 占资源，puppeteer 回归偶发 flaky（不同步骤超时），以专项测试为准、必要时预热缓存。
 
 ---
 

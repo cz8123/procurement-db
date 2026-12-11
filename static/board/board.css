@@ -256,11 +256,18 @@ body{ padding-left:var(--nav-w); }
   box-shadow:var(--shadow);
 }
 .fbar-top{ display:flex; align-items:center; gap:10px; }
-/* 用 grid 而不是 flex-wrap：窄屏换行时最后一个切片器不会被拉成整行宽 */
-.fbar-in{
-  display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,1fr));
-  gap:8px; flex:1; min-width:0;
+.fbar-in{ display:flex; align-items:center; gap:8px; flex:1; min-width:0; }
+/* 六个切片器始终排一行；右侧三枚布尔开关作为独立组，不再各自占一个网格列，
+   否则最后一枚（Closed）会被挤到第二行。 */
+.fbar-slicers{
+  display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr);
+  gap:8px; flex:1 1 auto; min-width:0;
 }
+.fbar-bools{ display:flex; align-items:center; gap:6px; flex:none; }
+.fbar-bools .pill-toggle{
+  flex-direction:column; align-items:flex-start; gap:2px; padding:0; min-height:34px;
+}
+.fbar-bools .pill-toggle .pt-name{ font-size:9px; line-height:1; }
 .fbar-r{ flex:none; display:flex; align-items:center; gap:8px; }
 /* 白色筛选条里不能用顶栏那套「白底白边」按钮：这里给实心主按钮 + 描边次按钮 */
 .fbar-r .btn{
@@ -283,7 +290,7 @@ body{ padding-left:var(--nav-w); }
   display:flex; flex-direction:column; align-items:flex-start; justify-content:center;
   gap:0; width:100%; min-height:32px;
   background:#fff; border:1px solid #D8DEE7; border-radius:7px;
-  padding:2px 22px 3px 9px; cursor:pointer; color:var(--ink); text-align:left;
+  padding:2px 21px 3px 8px; cursor:pointer; color:var(--ink); text-align:left;
   transition:border-color .12s ease, box-shadow .12s ease, background .12s ease;
 }
 .fdrop .fd-btn:hover{ border-color:#A6B7CB; box-shadow:0 1px 3px rgba(16,28,48,.10); }
@@ -292,7 +299,8 @@ body{ padding-left:var(--nav-w); }
   box-shadow:0 0 0 2px rgba(30,77,120,.13);
 }
 .fdrop .fd-name{
-  font-size:9.5px; font-weight:600; color:#7A8698; letter-spacing:.2px; line-height:1.25;
+  width:100%; font-size:9.5px; font-weight:600; color:#7A8698; letter-spacing:.2px; line-height:1.25;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .fdrop .fd-val{
   width:100%; color:#1E2F4B; font-weight:700; font-size:12.5px; line-height:1.28;
@@ -667,6 +675,36 @@ body.drawer-open{ overflow:hidden; }
 }
 .toast.on{ opacity:1; transform:translate(-50%,0); }
 
+/* ---------------- 财年切换顶部提示 ----------------
+   刷新慢时给一个明确的“正在切换”反馈，数据落地后转绿并短暂驻留再淡出。
+   层级 150 压过所有弹层，确保任何页面/抽屉状态下都能看见。 */
+.fy-banner{
+  position:fixed; z-index:150; top:10px; left:50%;
+  transform:translate(-50%,-12px);
+  display:flex; align-items:center; gap:9px;
+  padding:9px 16px; border-radius:20px;
+  background:var(--navy); color:#fff;
+  font:600 12.5px/1.2 var(--font); letter-spacing:.2px;
+  box-shadow:0 8px 24px rgba(14,23,32,.28);
+  opacity:0; pointer-events:none; white-space:nowrap;
+  transition:opacity .2s ease, transform .2s ease, background .25s ease;
+}
+.fy-banner.on{ opacity:1; transform:translate(-50%,0); }
+.fy-banner.done{ background:#1E7A46; }
+.fy-banner .fy-spin{
+  width:13px; height:13px; flex:none;
+  border:2px solid rgba(255,255,255,.35); border-top-color:#fff;
+  border-radius:50%; animation:fy-spin .7s linear infinite;
+}
+.fy-banner.done .fy-spin{
+  animation:none; border:0; width:auto; height:auto;
+  font-size:14px; line-height:1; color:#fff;
+}
+@keyframes fy-spin{ to{ transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce){
+  .fy-banner .fy-spin{ animation:none; }
+}
+
 /* ---------------- 框架协议统计 ---------------- */
 .card-note{
   font-size:11.5px; font-weight:400; color:var(--note);
@@ -788,9 +826,10 @@ body.drawer-open{ overflow:hidden; }
    展开子类别把类别卡撑高时，不至于让右侧矩阵下面空一大片 */
 #catCard{ align-self:stretch; }
 /* 展开部门后表格在卡片内滚动：隐藏滚动条，避免经典滚动条挤占列宽让表格横向跳动；
-   overscroll 阻止滚到边界时带动整页滚动（页面上的图表会跟着位移） */
+   滚动链保持默认(auto)，表格滚到顶/底后继续带动页面滚动，
+   否则鼠标停在该区域时无法向上/向下浏览整页 */
 .cd-wrap{ padding:1px 8px 10px; overflow:auto; flex:1 1 auto; min-height:0;
-  scrollbar-width:none; -ms-overflow-style:none; overscroll-behavior:contain; }
+  scrollbar-width:none; -ms-overflow-style:none; overscroll-behavior:auto; }
 .cd-wrap::-webkit-scrollbar{ width:0; height:0; display:none; }
 .cd-tbl{ width:100%; border-collapse:collapse; table-layout:fixed; font-size:12.5px; }
 .cd-tbl thead th{
@@ -907,6 +946,9 @@ body.drawer-open{ overflow:hidden; }
   .kpis{ grid-template-columns:repeat(2,1fr); }
   .mini-inp{ width:130px; }
   .fbar-top{ flex-wrap:wrap; }
+  .fbar-in{ flex-wrap:wrap; }
+  .fbar-slicers{ flex:1 1 100%; }
+  .fbar-bools{ flex:1 1 100%; justify-content:flex-end; }
   .fbar-r{ width:100%; justify-content:flex-end; }
 }
 
