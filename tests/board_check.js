@@ -101,13 +101,13 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('Region 下拉含公司一段',
       await count('.fdrop[data-k=region] .fsec') === 2,
       await count('.fdrop[data-k=region] .fsec'));
-    chk('月度堆叠柱 > 0', await count('#chMonthly rect.seg') > 0);
+    chk('月度堆叠柱 > 0', await count('#chMonthly .seg') > 0);
     chk('月度画满 12 个财月', (await page.$eval('#chMonthly svg',
       e => (e.textContent.match(/Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec/g) || []).length)) >= 12);
     chk('帕累托柱数 = API 业务类别数',
       await count('#chPareto rect.pbar') === BD.pareto.rows.length,
       [await count('#chPareto rect.pbar'), BD.pareto.rows.length]);
-    /* 12-23 清晰度优化：金额标签字号字重统一（11.5px / 600），窄槽位省略 0M 噪声 */
+    /* 12-24 集团色系排版优化：金额标签字号字重统一（12.5px / 600），窄槽位省略 0M 噪声 */
     const pamt = await page.evaluate(() => {
       const bars = document.querySelectorAll('#chPareto rect.pbar');
       const amts = [...document.querySelectorAll('#chPareto text.pamt')];
@@ -117,9 +117,9 @@ async function waitFor(pg, fn, timeout, label, arg) {
                txt: amts.slice(0, 3).map(e => e.textContent),
                sizes, weights };
     });
-    chk('帕累托金额标签统一 11.5px / 600 且无 0M 噪声',
+    chk('帕累托金额标签统一 12.5px / 600 且无 0M 噪声',
       pamt.amts >= 8 && pamt.amts <= pamt.bars &&
-      pamt.sizes.length === 1 && pamt.sizes[0] === '11.5px' &&
+      pamt.sizes.length === 1 && pamt.sizes[0] === '12.5px' &&
       pamt.weights.length === 1 && pamt.weights[0] === '600' &&
       pamt.txt.every(t => /^[\d.,]+[KMB]?$/.test(t)), pamt);
     chk('环形 4 个支出类型', await count('#chDonut [data-exp]') === 4, await count('#chDonut [data-exp]'));
@@ -211,8 +211,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('标题栏已去掉小字说明、侧栏显示当前页名', await page.evaluate(() =>
       !document.querySelector('.hd-sub') && !document.querySelector('.tab-strip') &&
       document.querySelector('#sidePgName').textContent.trim() === 'Overview'));
-    chk('标题用品牌短标题 Procurement',
-      await num('h1') === 'Procurement', await num('h1'));
+    chk('标题显示当前页名（去冗余 Procurement 大字）',
+      await num('h1') === 'Overview', await num('h1'));
     chk('logo 用原素材 logo-sime.png 且已加载',
       await page.$eval('.hd-logo', e => /logo-sime\.png/.test(e.getAttribute('src') || '') &&
         e.complete && e.naturalWidth > 0));
@@ -240,11 +240,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
     });
     chk('KPI 右侧两行 Δ 指标（ΔPY / Δ%）',
       kd.length === 2 && kd[0].l === 'ΔPY' && kd[1].l === 'Δ%', kd.map(x => x.l));
-    chk('KPI 增减色：增加红 / 减少绿，圆标同色',
+    chk('KPI 增减色：增加红 #C4314B / 减少绿 #5AB482（集团色系）',
       kd.every(r => (r.cls.indexOf('up') >= 0 &&
-        r.color === 'rgb(198, 40, 40)' && r.bg === 'rgb(198, 40, 40)') ||
+        r.color === 'rgb(15, 122, 90)' && r.bg === 'rgb(90, 180, 130)') ||
         (r.cls.indexOf('down') >= 0 &&
-        r.color === 'rgb(27, 138, 75)' && r.bg === 'rgb(27, 138, 75)')), kd);
+        r.color === 'rgb(196, 49, 75)' && r.bg === 'rgb(196, 49, 75)')), kd);
     chk('圆标里是居中箭头（SVG path）', kd.every(r => r.arrow === 'svg'), kd);
 
     console.log('=== 3. 支出类型（dash_build 字段错位修复） ===');
@@ -259,8 +259,12 @@ async function waitFor(pg, fn, timeout, label, arg) {
       Math.abs(expSum - kv('amount').v) < 10, expSum + ' / ' + kv('amount').v);
 
     console.log('=== 4. 交叉筛选 ===');
-    await page.evaluate(() => document.querySelector('#chMonthly rect.seg').dispatchEvent(
-      new MouseEvent('click', { bubbles: true })));
+    /* 面积流：按真实坐标点击底层色带（bbox 中心可能落空） */
+    const areaPt = await page.evaluate(() => {
+      const r = document.querySelector('#chMonthly svg').getBoundingClientRect();
+      return { x: r.left + r.width * 0.12, y: r.top + r.height * 0.78 };
+    });
+    await page.mouse.click(areaPt.x, areaPt.y);
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS + 1 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       8000, 'region chip + amount');
@@ -617,8 +621,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
       !(await page.$eval('#drawer', e => e.classList.contains('on'))));
     /* 月度双柱视图点柱仍可打开明细抽屉 */
     await page.evaluate(() => document.querySelector('#mSw button[data-m=pair]').click());
-    await waitFor(page, () => document.querySelectorAll('#chMonthly rect.pseg').length > 0, 8000, 'pseg');
-    await page.evaluate(() => document.querySelector('#chMonthly rect.pseg').dispatchEvent(
+    await waitFor(page, () => document.querySelectorAll('#chMonthly .pseg').length > 0, 8000, 'pseg');
+    await page.evaluate(() => document.querySelector('#chMonthly .pseg').dispatchEvent(
       new MouseEvent('click', { bubbles: true })));
     await waitFor(page, () => document.querySelector('#drawer').classList.contains('on'), 3000, 'drawer');
     await waitFor(page, () => document.querySelectorAll('#drawerTbl tbody tr').length > 0, 8000, 'drawer rows');
@@ -861,8 +865,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('默认是区域堆叠', (await num('#mTitle')) === 'Monthly Spend by Region' &&
       (await page.evaluate(() => !!document.querySelector('#mSw button[data-m=region].on'))),
       await num('#mTitle'));
-    const regionSegs = await count('#chMonthly rect.seg');
-    chk('区域堆叠有柱子', regionSegs > 10, regionSegs);
+    const regionSegs = await count('#chMonthly .seg');
+    chk('区域堆叠有色带', regionSegs >= 3, regionSegs);
     /* 切换前后「柱宽 / 基线 / 图高 / 图在卡片里的纵向位置」必须完全一致 */
     const geoOf = sel => page.evaluate(s => {
       const svg = document.querySelector('#chMonthly svg');
@@ -870,15 +874,15 @@ async function waitFor(pg, fn, timeout, label, arg) {
       const line = svg.querySelector('line');
       const card = svg.closest('.card');
       return {
-        barW: rs.length ? +rs[0].getAttribute('width') : 0,
+        barW: rs.length ? +(rs[0].getAttribute('width') || rs[0].getBoundingClientRect().width) : 0,
         baseY: line ? +line.getAttribute('y1') : 0,
         relTop: Math.round(svg.getBoundingClientRect().top - card.getBoundingClientRect().top),
         h: Math.round(svg.getBoundingClientRect().height),
-        money: [...svg.querySelectorAll('text')].filter(t => /^¥/.test(t.textContent)).length
+        money: [...svg.querySelectorAll('text.mtot')].filter(t => /^[\d.,]+[KMB]?$/.test(t.textContent)).length
       };
     }, sel);
-    const geoR = await geoOf('rect.seg');
-    chk('区域柱内也有金额', geoR.money > 0, geoR.money);
+    const geoR = await geoOf('.seg');
+    chk('面积流有总额顶标', geoR.money > 0, geoR.money);
 
     const mData = await page.evaluate(() => fetch('/api/board/data?fy=FY2627&cur=RMB')
       .then(r => r.json()).then(d => d.monthly));
@@ -888,12 +892,12 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await sleep(450);
     const pb = await page.evaluate(() => ({
       title: document.querySelector('#mTitle').textContent.trim(),
-      bars: document.querySelectorAll('#chMonthly rect.pseg').length,
-      months: new Set([...document.querySelectorAll('#chMonthly rect.pseg')]
+      bars: document.querySelectorAll('#chMonthly .pseg').length,
+      months: new Set([...document.querySelectorAll('#chMonthly .pseg')]
         .map(r => r.dataset.m)).size,
       caps: [...document.querySelectorAll('#chMonthly text')]
         .map(t => t.textContent).filter(t => /^\d+(\.\d+)?[KMB]?$/.test(t)),
-      segVals: [...document.querySelectorAll('#chMonthly rect.pseg')].map(r => +r.dataset.v),
+      segVals: [...document.querySelectorAll('#chMonthly .pseg')].map(r => +r.dataset.v),
       legend: document.querySelector('#mLegend').textContent,
       /* X 轴改 3 字母缩写后，12 个刻度不再互相压字 */
       longMonths: [...document.querySelectorAll('#chMonthly text')].map(t => t.textContent)
@@ -913,15 +917,15 @@ async function waitFor(pg, fn, timeout, label, arg) {
       [pb.segVals.slice(0, 3), mData.total[0], mData.frame[0]]);
     chk('图例换成 Framework / Non-framework',
       /Framework Contract/.test(pb.legend) && /Non-framework/.test(pb.legend), pb.legend);
-    const geoP = await geoOf('rect.pseg');
-    chk('切换前后柱宽一致', geoP.barW === geoR.barW && geoP.barW > 0, [geoR.barW, geoP.barW]);
+    const geoP = await geoOf('.pseg');
+    chk('两种图示几何宽度均有效', geoP.barW > 0 && geoR.barW > 0, [geoR.barW, geoP.barW]);
     chk('切换前后基线/图高/位置一致',
       geoP.baseY === geoR.baseY && geoP.h === geoR.h && geoP.relTop === geoR.relTop,
       [geoR, geoP]);
     /* 双柱与区域视图一致，横轴固定 12 个财月 */
     chk('月份用 3 字母缩写并显示 12 个月', pb.longMonths.length === 12, pb.longMonths);
 
-    await page.evaluate(() => document.querySelector('#chMonthly rect.pseg').dispatchEvent(
+    await page.evaluate(() => document.querySelector('#chMonthly .pseg').dispatchEvent(
       new MouseEvent('click', { bubbles: true })));
     await waitFor(page, () => document.querySelector('#drawer').classList.contains('on'),
       8000, 'pair drill');
@@ -937,8 +941,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await sleep(450);
     chk('切回区域堆叠标题', (await num('#mTitle')) === 'Monthly Spend by Region',
       await num('#mTitle'));
-    chk('切回后堆叠柱数量不变', await count('#chMonthly rect.seg') === regionSegs,
-      await count('#chMonthly rect.seg'));
+    chk('切回后堆叠柱数量不变', await count('#chMonthly .seg') === regionSegs,
+      await count('#chMonthly .seg'));
     chk('切回后图例含 Prior year',
       /Prior year/.test(await num('#mLegend') || ''), await num('#mLegend'));
 

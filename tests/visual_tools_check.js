@@ -174,8 +174,13 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     await sleep(600);
 
     console.log('=== 4b. 月度图下钻：Region → City → Company ===');
-    await page.evaluate(() => document.querySelector('#chMonthly rect.seg')
-      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    {
+      const pt = await page.evaluate(() => {
+        const r = document.querySelector('#chMonthly svg').getBoundingClientRect();
+        return { x: r.left + r.width * 0.12, y: r.top + r.height * 0.78 };
+      });
+      await page.mouse.click(pt.x, pt.y);
+    }
     await waitFor(page, () => /Monthly Spend by City/.test(document.getElementById('mTitle').textContent),
       8000, 'monthly city');
     const cityLv = await page.evaluate(() => ({
@@ -186,8 +191,13 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     chk('点区域段下钻到城市层，并生成 Region chip',
       /Monthly Spend by City/.test(cityLv.title) &&
       /[\u4e00-\u9fa5]/.test(cityLv.legend) && cityLv.chips.some(c => /^Region/.test(c)), cityLv);
-    await page.evaluate(() => document.querySelector('#chMonthly rect.seg')
-      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    {
+      const pt = await page.evaluate(() => {
+        const r = document.querySelector('#chMonthly svg').getBoundingClientRect();
+        return { x: r.left + r.width * 0.12, y: r.top + r.height * 0.78 };
+      });
+      await page.mouse.click(pt.x, pt.y);
+    }
     await waitFor(page, () => /Monthly Spend by Company/.test(document.getElementById('mTitle').textContent),
       8000, 'monthly company');
     const compLv = await page.evaluate(() => ({

@@ -86,9 +86,9 @@ async function waitFor(page, fn, timeout, label) {
       tabs.map(t => [t.x, t.y]));
     chk('激活页签底边直接齐平标题栏底边（无白色连接带）',
       chrome.onBottom === chrome.hdBottom && chrome.noStrip, chrome);
-    chk('选中页白底蓝字、未选中浅灰底',
-      tabs[0].bg === 'rgb(255, 255, 255)' && tabs[0].color === 'rgb(15, 108, 189)' &&
-      tabs[1].bg === 'rgb(215, 223, 233)', tabs);
+    chk('选中页白底深蓝字、未选中浅灰底（集团色系）',
+      tabs[0].bg === 'rgb(255, 255, 255)' && tabs[0].color === 'rgb(14, 56, 94)' &&
+      tabs[1].bg === 'rgb(228, 232, 237)', tabs);
     chk('选中页有 aria-current', tabs[0].current === 'page' && !tabs[1].current, tabs);
     chk('页签在顶栏右上角、侧栏无页签', await page.evaluate(() =>
       !!document.querySelector('.hd #pgTabList') && !document.querySelector('.side-nav .pg-tab')));

@@ -35,7 +35,7 @@ async function waitFor(pg, fn, timeout, label) {
   try {
     await page.goto(BASE + '/dash?t=' + Date.now(), { waitUntil: 'networkidle0' });
     await waitFor(page, () => document.querySelectorAll('#fcTbl tbody tr').length > 0, 9000, 'contract rows');
-    await waitFor(page, () => document.querySelectorAll('#chMonthly svg rect').length > 0, 9000, 'monthly bars');
+    await waitFor(page, () => document.querySelectorAll('#chMonthly svg .seg').length > 0, 9000, 'monthly bars');
 
     console.log('=== 1. Remain Days 徽标 ===');
     const rk = await page.evaluate(() => {
@@ -98,9 +98,9 @@ async function waitFor(pg, fn, timeout, label) {
       };
     });
     console.log('    ' + JSON.stringify(hd));
-    chk('协议表表头与 Company 统一为 Fluent 浅灰底', hd.fc === 'rgb(244, 245, 247)', hd.fc);
+    chk('协议表表头与 Company 统一为集团深蓝底', hd.fc === 'rgb(14, 56, 94)', hd.fc);
     chk('类别表表头与协议表同色系', hd.cd === hd.fc, [hd.cd, hd.fc]);
-    chk('表头深字对比度 ≥ 4.5', hd.contrast >= 4.5, hd.contrast);
+    chk('表头白字对比度 ≥ 4.5', hd.contrast >= 4.5, hd.contrast);
 
     console.log('=== 3. 切换时按钮/图表不动 ===');
     const snap = () => page.evaluate(() => {
@@ -115,7 +115,10 @@ async function waitFor(pg, fn, timeout, label) {
         chart: r(q('#chMonthly')),
         svg: r(svg),
         card: r(q('#chMonthly').closest('.card')),
-        bars: [...svg.querySelectorAll('rect')].map(r0 => { const b = r0.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.width)]; })
+        baseY: svg.querySelector('line') ? svg.querySelector('line').getAttribute('y1') : null,
+        months: [...svg.querySelectorAll('text')]
+          .filter(t => /^(Jul|Aug|Sep|Oct|Nov|Dec|Jan|Feb|Mar|Apr|May|Jun)$/.test(t.textContent))
+          .map(t => Math.round(t.getBoundingClientRect().left))
       };
     });
     const a = await snap();
@@ -133,13 +136,10 @@ async function waitFor(pg, fn, timeout, label) {
     chk('两个按钮各自位置不变', JSON.stringify(a.btn0) === JSON.stringify(b.btn0) && JSON.stringify(a.btn1) === JSON.stringify(b.btn1));
     chk('图表区位置不变', JSON.stringify(a.chart) === JSON.stringify(b.chart), [a.chart, b.chart]);
     chk('SVG 位置尺寸不变', JSON.stringify(a.svg) === JSON.stringify(b.svg), [a.svg, b.svg]);
-    /* 柱子的横向位置与宽度必须一致（纵向高度/每段数量随系列不同本就该变） */
-    const xw = arr => {
-      const xs = [...new Set(arr.map(r => r[0]))].sort((p, q) => p - q);
-      const ws = [...new Set(arr.map(r => r[2]))];
-      return { xs: xs, ws: ws };
-    };
-    chk('柱位/柱宽不变', JSON.stringify(xw(a.bars)) === JSON.stringify(xw(b.bars)), [xw(a.bars), xw(b.bars)]);
+    /* 两种图示的月份刻度与基线必须一致（面积流与柱图几何不同，但坐标口径不变） */
+    chk('月份刻度与基线位置不变',
+      JSON.stringify(a.months) === JSON.stringify(b.months) && a.baseY === b.baseY,
+      [a.months, b.months, a.baseY, b.baseY]);
     chk('卡片总高不变', a.card[3] === b.card[3], [a.card[3], b.card[3]]);
 
     console.log('=== 4a. 已选条件收在右侧抽屉，侧栏与图表恒定不位移 ===');
@@ -216,7 +216,7 @@ async function waitFor(pg, fn, timeout, label) {
         w: Math.round(r.width), h: Math.round(r.height),
         border: cs.borderTopWidth,
         bg: cs.backgroundColor,
-        ringed: document.querySelectorAll('#chDonut circle.dseg[data-exp]').length,
+        ringed: document.querySelectorAll('#chDonut .dseg[data-exp]').length,
         segs: document.querySelectorAll('#chDonut .dseg').length
       };
     });
@@ -225,7 +225,7 @@ async function waitFor(pg, fn, timeout, label) {
     chk('图标按钮尺寸 22×22 且无边框', dsel.w === 22 && dsel.h === 22 && dsel.border === '0px', dsel);
     chk('悬浮前无底色', /rgba\(0, 0, 0, 0\)|transparent/.test(dsel.bg), dsel.bg);
     chk('悬浮提示写明维度与取值', /Expense type/.test(dsel.title) && /OPEX|TRADE|CAPEX|A&P/.test(dsel.title), dsel.title);
-    chk('只剩一个扇区时满环也可点（带 data-exp）', dsel.segs === 1 && dsel.ringed === 1, dsel);
+    chk('只剩一个扇区时也可点（带 data-exp）', dsel.segs === 1 && dsel.ringed === 1, dsel);
 
     await page.evaluate(() => document.querySelector('.v-back[data-clear=expense]').click());
     await waitFor(page, () => document.querySelectorAll('#chDonut .dseg').length > 1, 8000, 'donut restored');
@@ -244,8 +244,13 @@ async function waitFor(pg, fn, timeout, label) {
       const r = document.querySelector('#mSw').getBoundingClientRect();
       return [Math.round(r.left), Math.round(r.width)];
     });
-    await page.evaluate(() => document.querySelectorAll('#chMonthly rect.seg')[0].dispatchEvent(
-      new MouseEvent('click', { bubbles: true })));
+    {
+      const pt = await page.evaluate(() => {
+        const r = document.querySelector('#chMonthly svg').getBoundingClientRect();
+        return { x: r.left + r.width * 0.12, y: r.top + r.height * 0.78 };
+      });
+      await page.mouse.click(pt.x, pt.y);
+    }
     await waitFor(page, () => {
       const b = document.querySelector('.v-back[data-clear=region]');
       return b && !b.hidden;

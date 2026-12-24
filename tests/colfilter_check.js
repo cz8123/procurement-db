@@ -271,8 +271,8 @@ function chk(name, cond, extra) {
     const cs = on ? getComputedStyle(on) : null;
     return cs ? { bg: cs.backgroundColor, color: cs.color, opacity: cs.opacity } : null;
   });
-  chk("暗色下已筛选漏斗仍是白图标 + 品牌底（不被暗色规则覆盖）",
-      darkFn && darkFn.bg === "rgb(30, 77, 120)" &&
+  chk("暗色下已筛选漏斗仍是白图标 + 集团深蓝底（不被暗色规则覆盖）",
+      darkFn && darkFn.bg === "rgb(14, 56, 94)" &&
       darkFn.color === "rgb(255, 255, 255)" && darkFn.opacity === "1",
       JSON.stringify(darkFn));
   await page.evaluate(() => { clearAllFilters(); toggleTheme(); });

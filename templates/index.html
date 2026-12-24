@@ -72,26 +72,28 @@
      令牌 → 骨架 → 组件。所有既有类名与几何规则保持不变。
      ============================================================ */
   :root{
-    /* 品牌：深海军蓝，克制、低饱和 */
-    --brand:#1e4d78; --brand-d:#153a5c; --brand-l:#eef3f8;
-    --brand-grad:linear-gradient(135deg,#1e4d78 0%,#2f6a9b 100%);
+    /* 集团色系 Sime Darby《Our brand colours》
+       Trusted Blue #0E385E · Progressive Orange #FF6B12 · Cool Grey #DFDFDF */
+    --brand:#0E385E; --brand-d:#0A2946; --brand-l:#EAF0F6;
+    --brand-2:#2D69CD; --accent:#FF6B12;
+    --brand-grad:linear-gradient(135deg,#0E385E 0%,#2D69CD 100%);
     /* 语义 */
-    --ok:#0f7a5a; --warn:#a9721c; --danger:#b4342b; --info:#1e4d78;
-    --danger-soft:#fbf0ee; --danger-tx:#8f2b23; --danger-bd:#efd4cf;
-    --dim:#0f7a5a; --fact:#1e4d78;
-    --primary:#1e4d78; --primary-d:#153a5c;
-    /* 明暗（亮色：中性灰底 + 微暖白面，降低刺眼的高亮蓝） */
-    --bg:#e8eaee; --panel:#ffffff; --panel-2:#f5f7f9; --card:#ffffff;
-    --surface:#ffffff; --surface-2:#f5f6f8;
-    --border:#e2e6eb; --border-2:#edeff3; --border-3:#d2d8e0;
-    --text:#18222d; --text-2:#4e5a69; --muted:#7d8797;
-    --hover:#f1f3f6;
-    --link:#1e4d78; --link-2:#5b4a8a;
-    --badge-fact-bg:#eef3f8; --badge-fact-tx:#1e4d78;
-    --badge-view-bg:#f3f1fa; --badge-view-tx:#5f4a9b;
-    --badge-dim-bg:#edf5f1; --badge-dim-tx:#0e6b50;
-    --th-bg:#f7f8fa; --row-alt:#fafbfc; --badge-ok-bg:#eef7f2;
-    --topnav-bg:#f2f4f7; --chip-bg:#eef1f4;
+    --ok:#0F7A5A; --warn:#9A5B00; --danger:#C4314B; --info:#0E385E;
+    --danger-soft:#FCEBEF; --danger-tx:#B42338; --danger-bd:#F2C8D0;
+    --dim:#0F7A5A; --fact:#0E385E;
+    --primary:#0E385E; --primary-d:#0A2946;
+    /* 中性 45%：Cool Grey 衍生灰底 + 纯白面 */
+    --bg:#F2F3F5; --panel:#FFFFFF; --panel-2:#F7F8FA; --card:#FFFFFF;
+    --surface:#FFFFFF; --surface-2:#F7F8FA;
+    --border:#DFDFDF; --border-2:#ECEEF1; --border-3:#CDD5DF;
+    --text:#14263A; --text-2:#2C3E52; --muted:#546476;
+    --hover:#EEF2F6;
+    --link:#0E385E; --link-2:#7A46A0;
+    --badge-fact-bg:#EAF0F6; --badge-fact-tx:#0E385E;
+    --badge-view-bg:#F1ECF9; --badge-view-tx:#7A46A0;
+    --badge-dim-bg:#E6F4EE; --badge-dim-tx:#0F7A5A;
+    --th-bg:#F0F3F7; --row-alt:#F8F9FB; --badge-ok-bg:#E6F4EE;
+    --topnav-bg:#F0F2F5; --chip-bg:#EAF0F6;
     /* 形状：商务系统偏方正，圆角收敛 */
     --r:10px; --r-sm:8px; --r-xs:6px;
     --sh-1:0 1px 2px rgba(23,32,45,.05);
@@ -483,7 +485,48 @@
     justify-content:center;margin-bottom:11px;color:#fff;background:var(--brand);}
   .wc-card h3{margin:0 0 5px;font-size:13px;font-weight:600;letter-spacing:.2px;}
   .wc-card p{margin:0;font-size:11.5px;color:var(--muted);line-height:1.65;}
-  @media (max-width:900px){ .wc-cards{grid-template-columns:1fr;} }
+    @media (max-width:900px){ .wc-cards{grid-template-columns:1fr;} }
+
+  /* ============================================================
+     2026-12-24 集团色系 + 排版对齐（与看板统一字号/控件/橙色收口）
+     ============================================================ */
+  html,body{ font-size:13.5px; }
+  header h1{ font-size:15px; }
+  .brand-txt b{ font-size:15px; }
+  .brand-txt i{ font-size:10px; }
+  .navtab{ font-size:13px; padding:6px 14px; }
+  .btn{ font-size:13px; height:34px; }
+  .btn.sm{ font-size:12.5px; height:30px; }
+  .btn:focus-visible{ outline:2px solid rgba(14,56,94,.35); outline-offset:1px; }
+  /* 主操作橙色收口，与看板 Export 按钮一致 */
+  header button.btn[onclick="openImport()"]{
+    background:var(--accent); border-color:var(--accent); color:#FFFFFF; font-weight:600;
+  }
+  header button.btn[onclick="openImport()"]:hover{ background:#E45C09; border-color:#E45C09; }
+  header::after{ background:linear-gradient(90deg,var(--accent) 0%,rgba(255,107,18,.45) 22%,rgba(255,107,18,0) 52%); }
+  /* 网格字号与行高上调 */
+  table{ font-size:13px; }
+  thead th{ font-size:12px; padding:9px 22px 9px 12px; }
+  tbody td{ padding:8px 12px; }
+  td.num{ font-size:13px; }
+  .toolbar .cur{ font-size:15px; }
+  .tsearch input{ font-size:12.5px; }
+  .mt-title{ font-size:20px; }
+  .mt-sub{ font-size:12.5px; }
+  .mt-table{ font-size:13px; }
+  .mt-table th, .mt-table td{ padding:9px 10px; }
+  /* 欢迎页收紧留白，卡片节奏与看板对齐 */
+  .welcome{ max-width:980px; padding:0 32px 32px; }
+  .welcome .wc-hd h2{ font-size:21px; }
+  .welcome .wc-hd p{ font-size:13px; }
+  .wc-stats{ margin:18px 0 20px; }
+  .wc-stat{ padding:13px 16px; border-top:3px solid var(--accent); }
+  .wc-stat .v{ font-size:26px; }
+  .wc-stat .k{ font-size:11.5px; }
+  .wc-card h3{ font-size:14px; }
+  .wc-card p{ font-size:12.5px; }
+  .wc-card .ic{ background:var(--brand); }
+  [data-theme="dark"] .btn.dash-entry{ background:#1D2B3A; color:#9DC3E6; border-color:#2F4A66; }
 
   /* ---------------- 分页 ---------------- */
   .pager{display:flex;align-items:center;gap:10px;padding:9px 18px;background:var(--panel-2);

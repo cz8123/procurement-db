@@ -5,12 +5,19 @@
 (function () {
   'use strict';
 
-  /* E · Fluent 账本色系：品牌深蓝 #0E385E 为顶栏基座，主蓝 #0F6CBD 与偏差红 #C4314B 承载数值矩阵 */
-  var PALETTE = ['#0F6CBD', '#4F9BD8', '#C4314B', '#5B7087', '#8FAFC9', '#1B8A4B', '#C08A2E', '#2E5177'];
-  /* 分类色板：同一系列在所有月份/所有柱子上保持固定颜色，
-     不再按数值做深浅色阶（用户明确：图例靠颜色区分，不要用色阶表达大小） */
-  var CAT_COLORS = ['#0F6CBD', '#C4314B', '#5B7087', '#1B8A4B', '#8FAFC9', '#C08A2E', '#2E5177', '#605E5C'];
-  var PAIR_FRM = '#0F6CBD', PAIR_OTHER = '#B1BFD5';
+  /* 集团色卡（Our brand colours）单一色源：
+     Trusted Blue #0E385E / Progressive Orange #FF6B12 / Cool Grey #DFDFDF；
+     辅助 Futuristic Blue #2D69CD、Optimistic Yellow #F0AA00、
+     Innovative Purple #7A46A0、Inspiring Green #5AB482。
+     全看板柱图、饼/环形图、图例、占比条与热力图共用此色板，
+     同一系列在所有月份/所有柱子上保持固定颜色，不按数值做深浅色阶。 */
+  var BRAND = '#0E385E', ACCENT = '#FF6B12', BLUE2 = '#2D69CD',
+      GREEN = '#5AB482', YELLOW = '#F0AA00', PURPLE = '#7A46A0',
+      NEUTRAL = '#5B7087', NEUTRAL_L = '#8FAFC9', GRID = '#DFDFDF',
+      SIGNAL = '#C4314B';
+  var CAT_COLORS = [BRAND, BLUE2, ACCENT, GREEN, YELLOW, PURPLE, NEUTRAL_L, NEUTRAL];
+  var PALETTE = CAT_COLORS;
+  var PAIR_FRM = BRAND, PAIR_OTHER = NEUTRAL_L;
   /* Geo Spend 页暂时下线（2026-12-18 用户要求先去掉页面、保留搭建脚本）：
      GEO_PAGE_ENABLED=false 时不注册页签、不绑定地图事件、#geo 回退 Overview；
      页面 DOM（#pgGeo）与地图/同比相关代码原样保留，改回 true 即可恢复。
@@ -18,7 +25,7 @@
   var GEO_PAGE_ENABLED = false;
   var NO_GEO = !GEO_PAGE_ENABLED || !!(window.__SNAP__ && window.__SNAP__.noGeo);
   /* Card 视觉对象的顶部色条：主题里所有卡片同一个 ColorId，故不按指标区分 */
-  var KPI_COLORS = ['#0F6CBD'];
+  var KPI_COLORS = ['#0E385E'];
   var FDEFS = [
     { k: 'brand', name: 'Brand' },
     { k: 'category', name: 'Business Category' },
@@ -487,7 +494,7 @@
     var d = S.data, box = $('#kpis');
     var fy = d.fy || '';
     var pFy = (d.params && d.params.prevFy) || 'prev FY';
-    box.innerHTML = (d.kpi || []).map(function (k) {
+    box.innerHTML = (d.kpi || []).map(function (k, ki) {
       var hasPrev = k.pv != null && k.v != null;
       var diff = hasPrev ? (k.v - k.pv) : null;
       var dir = diff == null ? '' : (diff < 0 ? 'down' : (diff > 0 ? 'up' : 'flat'));
@@ -501,7 +508,8 @@
         pills = kDelta('ΔPY', kpiSigned(k, diff), dir) +
           kDelta('Δ%', yoyTxt, dir);
       }
-      return '<div class="kpi" data-k="' + k.k + '" style="--c:' +
+      return '<div class="kpi' + (ki === 0 ? ' kpi-hero' : '') +
+        '" data-k="' + k.k + '" style="--c:' +
         KPI_COLORS[0] + '">' +
         '<div class="k-top">' +
         '<span class="k-label">' + esc(k.label) + '</span>' +
@@ -1359,8 +1367,8 @@
        pair   = 每月 Total / Framework Contract 两根柱 + 柱顶金额胶囊（参考样式，
                 点柱下钻该月明细）
      ------------------------------------------------------------------ */
-  var M_TOT = '#0E385E';      // Total：主题藏青
-  var M_FC  = '#2C5F8F';      // Framework Contract：同色系中蓝（不用橙色）
+  var M_TOT = BRAND;          // Total：Trusted Blue
+  var M_FC  = BLUE2;          // Framework Contract：Futuristic Blue（同集团蓝系，不用橙色）
 
   function mTitle(t) { var h = $('#mTitle'); if (h) h.textContent = t; }
 
@@ -1423,11 +1431,11 @@
 
   function renderMonthly() {
     if (S.mMode === 'pair') return renderMonthlyPair();
-    return renderMonthlyRegion();
+    return renderMonthlyArea();
   }
 
-  /* ---------------- 原样式：按区域堆叠 ---------------- */
-  function renderMonthlyRegion() {
+  /* ---------------- 堆叠面积流（同坐标与下钻口径） ---------------- */
+  function renderMonthlyArea() {
     var d = hlBase('monthly', function (x) { return x.monthly; }), box = $('#chMonthly');
     var ml = S.monthLevel || 'region';
     mTitle('Monthly Spend by ' + (ml === 'company' ? 'Company' : ml === 'city' ? 'City' : 'Region'));
@@ -1435,10 +1443,8 @@
       emptyBox('chMonthly', 'No data for the current filters'); return;
     }
     var G = monthlyGeom(d), W = G.W, H = G.H, L = G.L, R = G.R,
-      T = G.T, B = G.B, iw = G.iw, ih = G.ih;
+      T = G.T, B = G.B, iw = G.iw, ih = G.ih, ymax = G.ymax;
     var mLbl = monthLabels(d);
-
-    // 画满 12 个财月（未到的月份留空，体现财年进度），但柱身不跟着月份数变宽
     var idx = d.labels.map(function (_, i) { return i; });
     var totals = idx.map(function (i) {
       return d.series.reduce(function (s, x) { return s + (x.vals[i] || 0); }, 0);
@@ -1446,65 +1452,81 @@
     if (!totals.some(function (v) { return v > 0; })) {
       emptyBox('chMonthly', 'No data for the current filters'); return;
     }
-    var ymax = G.ymax;
+    var n = idx.length, slot = iw / n;
+    var xOf = function (j) { return L + j * slot + slot / 2; };
+    var yOf = function (v) { return T + ih - v / ymax * ih; };
 
-    var n = idx.length, slot = iw / n, bw = barW(slot);
-
-    /* 无背景横向网格线：只保留刻度文字 + 零轴，位置与堆叠视图完全一致 */
     var g = yAxisText(L, T, ih, W, R, ymax, G.n) +
       '<line x1="' + L + '" y1="' + (T + ih).toFixed(1) + '" x2="' + (W - R) + '" y2="' +
-      (T + ih).toFixed(1) + '" stroke="#D9D9D9" stroke-width="1"/>';
+      (T + ih).toFixed(1) + '" stroke="' + GRID + '" stroke-width="1"/>';
 
-    var segMax = Math.max.apply(null,
-      d.series.reduce(function (a, s) { return a.concat(s.vals || []); }, [0])) || 1;
-    var bars = '', prevPts = [];
-    idx.forEach(function (mi, j) {
-      var x = L + j * slot + (slot - bw) / 2, acc = 0;
-      /* 区域颜色固定（按系列索引），不随金额深浅变化 */
-      var segs = d.series.map(function (s, si) {
-        return { v: s.vals[mi] || 0,
-          c: CAT_COLORS[si % CAT_COLORS.length],
-          k: s.k, si: si };
-      }).filter(function (z) { return z.v > 0; });
-      segs.forEach(function (z, zi) {
-        var h = z.v / ymax * ih;
-        var y = T + ih - acc - h;
-        var hh = Math.max(0, h - (zi < segs.length - 1 ? 1.2 : 0));
-        var faded = hlDim('monthly', ml, z.k);
-        bars += '<rect class="seg' + dv(faded) + '" data-reg="' + esc(z.k) + '" data-lvl="' + ml +
-          '" data-m="' + mi +
-          '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) +
-          '" height="' + hh.toFixed(1) + '" fill="' + z.c + '" rx="0"/>';
-        if (!faded) bars += segLabel(x + bw / 2, y, hh, bw, z.v, z.c);
-        acc += h;
+    var areas = '', acc = idx.map(function () { return 0; }), bands = [];
+    d.series.forEach(function (s, si) {
+      var upper = [], lower = [], faded = hlDim('monthly', ml, s.k);
+      idx.forEach(function (mi, j) {
+        var v = s.vals[mi] || 0;
+        lower.push([xOf(j), yOf(acc[j])]);
+        acc[j] += v;
+        upper.push([xOf(j), yOf(acc[j])]);
       });
-      var pv = (d.prev || [])[mi] || 0;
-      if (pv > 0) prevPts.push([x + bw / 2, T + ih - pv / ymax * ih]);
-      bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - B + 16) +
+      bands.push({ k: s.k, l: s.l, upper: upper.map(function (p) { return p[1]; }),
+        lower: lower.map(function (p) { return p[1]; }) });
+      var top = upper.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' L ');
+      var bot = lower.reverse().map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' L ');
+      areas += '<path class="seg' + dv(faded) + '" data-reg="' + esc(s.k) + '" data-lvl="' + ml +
+        '" d="M ' + top + ' L ' + bot + ' Z" fill="' + CAT_COLORS[si % CAT_COLORS.length] +
+        '" stroke="#FFFFFF" stroke-width="1" stroke-opacity=".55"/>';
+    });
+
+    var caps = '', prevPts = [];
+    idx.forEach(function (mi, j) {
+      var x = xOf(j);
+      if (totals[mi] > 0) caps += '<text class="mtot" x="' + x.toFixed(1) +
+        '" y="' + (yOf(totals[mi]) - 6).toFixed(1) + '" text-anchor="middle">' +
+        axisMoney(totals[mi]) + '</text>';
+      if ((d.prev || [])[mi] > 0) prevPts.push([x, yOf(d.prev[mi])]);
+      caps += '<text x="' + x.toFixed(1) + '" y="' + (H - B + 16) +
         '" text-anchor="middle" font-size="' + AX_FS + '" font-weight="' + AX_FW +
         '" fill="' + AX_INK + '">' +
         esc(truncPx(mLbl[mi] || '', slot - 4, AX_FS)) + '</text>';
     });
-
     var prevLine = '';
     if (prevPts.length > 1) {
       prevLine = '<polyline points="' + prevPts.map(function (p) {
         return p[0].toFixed(1) + ',' + p[1].toFixed(1);
-      }).join(' ') + '" fill="none" stroke="#A9B7CB" stroke-width="1.4" stroke-dasharray="4 3"/>';
+      }).join(' ') + '" fill="none" stroke="' + ACCENT + '" stroke-width="1.8" stroke-dasharray="5 3"/>';
     }
+    $('#mLegend').innerHTML = d.series.map(function (s, i) {
+      return '<span' + dv(hlDim('monthly', ml, s.k)) + ' title="' + esc(s.k) +
+        '"><i style="background:' + CAT_COLORS[i % CAT_COLORS.length] + '"></i>' +
+        esc(truncPx(s.l || s.k, 96, 11.5)) + '</span>';
+    }).join('') +
+      '<span><i style="background:repeating-linear-gradient(90deg,' + ACCENT +
+      ' 0 4px,transparent 4px 7px);height:2px;border-radius:0"></i>Prior year</span>';
 
-    $('#mLegend').innerHTML =
-      d.series.map(function (s, i) {
-        return '<span' + dv(hlDim('monthly', ml, s.k)) + ' title="' + esc(s.k) +
-          '"><i style="background:' + CAT_COLORS[i % CAT_COLORS.length] + '"></i>' +
-          esc(truncPx(s.l || s.k, 96, 11.5)) + '</span>';
-      }).join('') +
-      '<span><i style="background:#7B8FA8;height:2px;border-radius:0"></i>Prior year</span>';
-
-    box.innerHTML = svg(W, H, g + bars + prevLine +
+    box.innerHTML = svg(W, H, g + areas + prevLine + caps +
       '<text x="' + (L + iw / 2) + '" y="' + (H - 3) +
       '" class="t-note" text-anchor="middle" font-size="' + AX_FS + '" font-weight="' + AX_FW +
       '" fill="' + AX_INK + '">Fiscal month</text>');
+    S._areaBands = { L: L, T: T, iw: iw, ih: ih, slot: slot, bands: bands };
+  }
+  /** 面积流几何命中：按鼠标坐标反算月份与色带，避免细带 bbox 中心落空 */
+  function areaHit(e) {
+    var meta = S._areaBands, el = $('#chMonthly svg');
+    if (!meta || !el || !meta.bands.length) return null;
+    var r = el.getBoundingClientRect(), vb = el.viewBox.baseVal;
+    var sx = (e.clientX - r.left) / r.width * vb.width;
+    var sy = (e.clientY - r.top) / r.height * vb.height;
+    if (sx < meta.L || sx > meta.L + meta.iw || sy < meta.T - 6 || sy > meta.T + meta.ih + 6) return null;
+    var mi = Math.min(meta.bands[0].upper.length - 1,
+      Math.max(0, Math.floor((sx - meta.L) / meta.slot)));
+    for (var i = meta.bands.length - 1; i >= 0; i--) {
+      var b = meta.bands[i];
+      if (sy >= b.upper[mi] - 6 && sy <= b.lower[mi] + 6) {
+        return { k: b.k, l: b.l, m: mi, lvl: S.monthLevel || 'region' };
+      }
+    }
+    return null;
   }
 
   /* ---------------- 参考样式：Total 由 Framework + Non-framework 堆叠而成 ---------------- */
@@ -1528,45 +1550,59 @@
 
     var g = yAxisText(L, T, ih, W, R, ymax, G.n) +
       '<line x1="' + L + '" y1="' + (T + ih).toFixed(1) + '" x2="' + (W - R) + '" y2="' +
-      (T + ih).toFixed(1) + '" stroke="#D9D9D9" stroke-width="1"/>';
+      (T + ih).toFixed(1) + '" stroke="' + GRID + '" stroke-width="1"/>';
 
-    /* 一根柱堆叠：底段 = 框架协议，上段 = 其余采购，柱顶 = 当月总额。
-       两段用固定图例色，不按金额做色阶 */
-    var bars = '';
-    for (var i = 0; i < n; i++) {
-      var t = tot[i] || 0, f = Math.min(frm[i] || 0, t);
-      var cx2 = L + i * slot + slot / 2;
-      var x = L + i * slot + (slot - bw) / 2;
-      if (t > 0) {
-        var hAll = t / ymax * ih, hF = f / ymax * ih;
-        var yTop = T + ih - hAll, other = t - f, hO = hAll - hF;
-        if (hO > 0.4) {
-          bars += '<rect class="pseg" data-m="' + i + '" data-s="other" data-v="' + other +
-            '" x="' + x.toFixed(1) + '" y="' + yTop.toFixed(1) + '" width="' + bw.toFixed(1) +
-            '" height="' + hO.toFixed(1) + '" fill="' + PAIR_OTHER + '" rx="0"/>';
-          bars += segLabel(cx2, yTop, hO, bw, other, PAIR_OTHER);
+    /* 圆角顶柱 + 柱顶总额标 + 橙色上期虚线；沿用同一 pseg 命中契约 */
+  var yOf = function (v) { return T + ih - v / ymax * ih; };
+    var mBars = '', prevPts = [], rr = Math.min(3, bw / 4);
+    for (var mi = 0; mi < n; mi++) {
+      var mt = tot[mi] || 0, mf = Math.min(frm[mi] || 0, mt);
+      var mcx = L + mi * slot + slot / 2;
+      var mx = L + mi * slot + (slot - bw) / 2;
+      if (mt > 0) {
+        var mhAll = mt / ymax * ih, mhF = mf / ymax * ih;
+        var myTop = T + ih - mhAll, mOther = mt - mf, mhO = mhAll - mhF;
+        if (mhO > 0.4) {
+          var r2 = Math.min(rr, mhO / 2);
+          mBars += '<path class="pseg" data-m="' + mi + '" data-s="other" data-v="' + mOther +
+            '" d="M' + mx.toFixed(1) + ',' + (myTop + r2).toFixed(1) +
+            ' Q' + mx.toFixed(1) + ',' + myTop.toFixed(1) + ' ' + (mx + r2).toFixed(1) + ',' + myTop.toFixed(1) +
+            ' L' + (mx + bw - r2).toFixed(1) + ',' + myTop.toFixed(1) +
+            ' Q' + (mx + bw).toFixed(1) + ',' + myTop.toFixed(1) + ' ' + (mx + bw).toFixed(1) + ',' + (myTop + r2).toFixed(1) +
+            ' L' + (mx + bw).toFixed(1) + ',' + (myTop + mhO).toFixed(1) +
+            ' L' + mx.toFixed(1) + ',' + (myTop + mhO).toFixed(1) + ' Z" fill="' + PAIR_OTHER + '"/>';
+          mBars += segLabel(mcx, myTop, mhO, bw, mOther, PAIR_OTHER);
         }
-        if (hF > 0.4) {
-          bars += '<rect class="pseg" data-m="' + i + '" data-s="frm" data-v="' + f +
-            '" x="' + x.toFixed(1) + '" y="' + (yTop + hO).toFixed(1) + '" width="' + bw.toFixed(1) +
-            '" height="' + hF.toFixed(1) + '" fill="' + PAIR_FRM + '" rx="0"/>';
-          bars += segLabel(cx2, yTop + hO, hF, bw, f, PAIR_FRM);
+        if (mhF > 0.4) {
+          mBars += '<rect class="pseg" data-m="' + mi + '" data-s="frm" data-v="' + mf +
+            '" x="' + mx.toFixed(1) + '" y="' + (myTop + mhO).toFixed(1) + '" width="' + bw.toFixed(1) +
+            '" height="' + mhF.toFixed(1) + '" fill="' + PAIR_FRM + '"/>';
+          mBars += segLabel(mcx, myTop + mhO, mhF, bw, mf, PAIR_FRM);
         }
+        mBars += '<text class="mtot" x="' + mcx.toFixed(1) +
+          '" y="' + (myTop - 6).toFixed(1) + '" text-anchor="middle">' +
+          axisMoney(mt) + '</text>';
       }
-      bars += '<text x="' + cx2.toFixed(1) + '" y="' + (H - B + 16) +
+      if ((d.prev || [])[mi] > 0) prevPts.push([mcx, yOf(d.prev[mi])]);
+      mBars += '<text x="' + mcx.toFixed(1) + '" y="' + (H - B + 16) +
         '" text-anchor="middle" font-size="' + AX_FS + '" font-weight="' + AX_FW +
-        '" fill="' + AX_INK + '">' +
-        esc(truncPx(lbl[i] || '', slot - 2, AX_FS)) + '</text>';
+        '" fill="' + AX_INK + '">' + esc(truncPx(lbl[mi] || '', slot - 2, AX_FS)) + '</text>';
     }
-
+    var mPrev = prevPts.length > 1
+      ? '<polyline points="' + prevPts.map(function (p) {
+          return p[0].toFixed(1) + ',' + p[1].toFixed(1);
+        }).join(' ') + '" fill="none" stroke="' + ACCENT +
+        '" stroke-width="1.8" stroke-dasharray="5 3"/>' : '';
     $('#mLegend').innerHTML =
       '<span><i style="background:' + PAIR_FRM + '"></i>Framework Contract</span>' +
-      '<span><i style="background:' + PAIR_OTHER + '"></i>Non-framework</span>';
-
-    box.innerHTML = svg(W, H, g + bars +
+      '<span><i style="background:' + PAIR_OTHER + '"></i>Non-framework</span>' +
+      '<span><i style="background:repeating-linear-gradient(90deg,' + ACCENT +
+      ' 0 4px,transparent 4px 7px);height:2px;border-radius:0"></i>Prior year</span>';
+    box.innerHTML = svg(W, H, g + mBars + mPrev +
       '<text x="' + (L + iw / 2) + '" y="' + (H - 3) +
       '" class="t-note" text-anchor="middle" font-size="' + AX_FS + '" font-weight="' + AX_FW +
       '" fill="' + AX_INK + '">Fiscal month</text>');
+    return;
   }
 
   /* ================================================ Chart 2 帕累托 */
@@ -1644,10 +1680,10 @@
     // 80% 参考线
     var y80 = T + ih - ih * 0.8;
     g += '<line x1="' + L + '" y1="' + y80.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y80.toFixed(1) +
-      '" stroke="#EA1313" stroke-width="1.2" stroke-dasharray="6 4"/>' +
+      '" stroke="' + SIGNAL + '" stroke-width="1.2" stroke-dasharray="6 4"/>' +
       '<text x="' + (W - R - 6) + '" y="' + (y80 - 5).toFixed(1) +
       '" text-anchor="end" font-size="' + AX_FS + '" font-weight="' + AX_FW +
-      '" fill="#EA1313">80%</text>';
+      '" fill="' + SIGNAL + '">80%</text>';
 
     var bars = '', pts = [];
     rows.forEach(function (r, i) {
@@ -1659,7 +1695,7 @@
         (r.other ? ' data-other="1"' : '') + ' x="' + x.toFixed(1) +
         '" y="' + y.toFixed(1) +
         '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, h).toFixed(1) +
-        '" fill="' + (faded ? '#AFC0D6' : '#2C5F8F') + '" rx="0"/>';
+        '" fill="' + (faded ? NEUTRAL_L : BRAND) + '" rx="3"/>';
       pts.push([x + bw / 2, T + ih - (r.cum || 0) * ih]);
 
       /* 柱内金额（11-26 用户要求）：够高的柱子把金额放柱内白字；
@@ -1672,27 +1708,47 @@
         bars += '<text class="pamt' + dv(faded) + '" x="' + (x + bw / 2).toFixed(1) +
           '" y="' + (inBar ? (y + h / 2 + 3.5).toFixed(1) : (y - 4).toFixed(1)) +
           '" text-anchor="middle" font-size="' + AX_FS + '" font-weight="' + AX_FW +
-          '" fill="' + (inBar ? '#FFFFFF' : (faded ? '#98A6B8' : AX_INK)) +
+          '" fill="' + (inBar ? '#FFFFFF' : (faded ? NEUTRAL : AX_INK)) +
           '" pointer-events="none">' + amt + '</text>';
       }
-      /* 中文旋转标签按字宽截：放宽到 slot*2.5，垂直投影仍小于底部留白 B */
-      var nm = truncPx(r.k, Math.max(52, slot * 2.5), AX_FS);
-      bars += '<text transform="translate(' + (x + bw / 2).toFixed(1) + ',' + (T + ih + 8) +
-        ') rotate(' + (narrow ? -52 : -42) + ')" text-anchor="end" font-size="' + AX_FS +
-        '" font-weight="' + AX_FW + '" fill="' +
-        (faded ? '#98A6B8' : AX_INK) + '">' + esc(nm) + '</text>';
+      /* 横向短标签避免 45° 截断 */
+      var nm = truncPx(r.k, Math.max(20, slot - 8), AX_FS);
+      bars += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (T + ih + 22) +
+        '" text-anchor="middle" font-size="' + AX_FS + '" font-weight="' + AX_FW +
+        '" fill="' + (faded ? NEUTRAL : AX_INK) + '" pointer-events="none">' + esc(nm) + '</text>';
     });
 
+    /* 累计面积带/折线/点/胶囊均为装饰层：必须 pointer-events="none"，
+       否则半透明面积带覆盖在柱体之上会拦截 rect.pbar 的点击与悬浮 */
     var line = '<polyline points="' + pts.map(function (p) {
       return p[0].toFixed(1) + ',' + p[1].toFixed(1);
-    }).join(' ') + '" fill="none" stroke="#FF6B12" stroke-width="1.8"/>';
+    }).join(' ') + '" fill="none" stroke="' + ACCENT + '" stroke-width="1.8" pointer-events="none"/>';
     var dots = pts.map(function (p) {
       return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) +
-        '" r="2.6" fill="#FF6B12"/>';
+        '" r="2.6" fill="' + ACCENT + '" pointer-events="none"/>';
     }).join('');
 
+    var extra = '';
+    if (pts.length) {
+      var areaD = 'M ' + pts.map(function (p) {
+        return p[0].toFixed(1) + ',' + p[1].toFixed(1);
+      }).join(' L ') + ' L ' + pts[pts.length - 1][0].toFixed(1) + ',' + (T + ih).toFixed(1) +
+        ' L ' + pts[0][0].toFixed(1) + ',' + (T + ih).toFixed(1) + ' Z';
+      extra += '<path d="' + areaD + '" fill="' + ACCENT + '" fill-opacity=".10" pointer-events="none"/>';
+      var k80 = -1;
+      for (var q = 0; q < rows.length; q++) { if ((rows[q].cum || 0) >= 0.8) { k80 = q; break; } }
+      if (k80 >= 0) {
+        var cx80 = W - R - 44;
+        extra += '<rect x="' + (cx80 - 40).toFixed(1) + '" y="' + (y80 - 22).toFixed(1) +
+          '" width="80" height="16" rx="8" fill="#FFFFFF" stroke="' + ACCENT +
+          '" stroke-width="1" pointer-events="none"/>' +
+          '<text class="pcap" x="' + cx80.toFixed(1) + '" y="' + (y80 - 11).toFixed(1) +
+          '" text-anchor="middle" pointer-events="none">80% · Top ' + (k80 + 1) + '</text>';
+      }
+    }
+
     /* 类别名本身已经说明维度，X 轴标题省掉——字号放大后它会和旋转标签压在一起 */
-    box.innerHTML = svg(W, H, g + bars + line + dots);
+    box.innerHTML = svg(W, H, g + bars + extra + line + dots);
   }
 
   /* ================================================ 类别明细表
@@ -1721,7 +1777,7 @@
     var shareBar = function (share, light) {
       return '<td class="cd-share"><i style="width:' +
         ((maxShare ? share / maxShare : 0) * MAXB * 100).toFixed(1) +
-        '%;background:' + (light ? '#8FAFC9' : '#2C5F8F') + '"></i><b>' +
+        '%;background:' + (light ? NEUTRAL_L : BRAND) + '"></i><b>' +
         pct(share) + '</b></td>';
     };
     var subMap = {};
@@ -1850,53 +1906,46 @@
   }
   function drawDonut(rows, chartId, legendId, src, key) {
     if (!rows.length) { emptyBox(chartId, 'No data for the current filters'); $('#' + legendId).innerHTML = ''; return; }
-    var W = chartW(chartId, 340), H = chartH(chartId, 230);
-    var cx = W / 2, cy = H / 2 + 2, R = Math.min(W, H) * 0.46, r0 = R * 0.56;
-    var tot = rows.reduce(function (s, x) { return s + (x.v || 0); }, 0) || 1;
+    return drawHalfDonut(rows, chartId, legendId, src, key);
+  }
 
-    var a0 = -Math.PI / 2, paths = '', labels = '';
+  /* ---------------- 180° 半环仪表 + 右侧排名条列 ---------------- */
+  function drawHalfDonut(rows, chartId, legendId, src, key) {
+    var W = chartW(chartId, 340), H = chartH(chartId, 186);
+    var R = Math.min(W * 0.44, (H - 34) / 2);
+    var cx = W / 2, cy = Math.round(H / 2 + R / 2 + 4), r0 = R * 0.58;
+    var tot = rows.reduce(function (s, x) { return s + (x.v || 0); }, 0) || 1;
+    var a0 = Math.PI, paths = '';
     rows.forEach(function (x, i) {
-      var frac = (x.v || 0) / tot;
-      var a1 = a0 + frac * Math.PI * 2;
+      var frac = (x.v || 0) / tot, a1 = a0 + frac * Math.PI;
       var col = CAT_COLORS[i % CAT_COLORS.length];
       var faded = src ? hlDim(src, key, x.k) : false;
       if (frac > 0.9999) {
-        /* 单值满环：也要带 class/data-exp —— 否则筛到一个类型后这一圈点不动，
-           用户会卡在「只剩一个扇区、点哪都回不去」的状态 */
-        paths += '<circle class="dseg" data-exp="' + esc(x.k) + '" cx="' + cx + '" cy="' + cy +
-          '" r="' + ((R + r0) / 2) + '" fill="none" stroke="' + col +
-          '" stroke-width="' + (R - r0) + '"/>';
+        paths += '<path class="dseg" data-exp="' + esc(x.k) + '" d="' +
+          arc(cx, cy, R, r0, Math.PI, Math.PI * 2) + '" fill="' + col + '"/>';
       } else {
-        paths += '<path class="dseg' + dv(faded) + '" data-exp="' + esc(x.k) + '" d="' + arc(cx, cy, R, r0, a0, a1) +
-          '" fill="' + col + '" stroke="#fff" stroke-width="2"/>';
-      }
-      var am = (a0 + a1) / 2, rr = (R + r0) / 2;
-      if (!faded && frac >= 0.045) {
-        labels += '<text x="' + (cx + rr * Math.cos(am)).toFixed(1) + '" y="' +
-          (cy + rr * Math.sin(am) + 3.5).toFixed(1) + '" text-anchor="middle" font-size="' +
-          AX_FS + '" font-weight="' + AX_FW + '" fill="' + (isLight(col) ? AX_INK : '#fff') +
-          '" pointer-events="none">' + (frac * 100).toFixed(1) + '%</text>';
+        paths += '<path class="dseg' + dv(faded) + '" data-exp="' + esc(x.k) +
+          '" d="' + arc(cx, cy, R, r0, a0, a1) + '" fill="' + col +
+          '" stroke="#FFFFFF" stroke-width="2"/>';
       }
       a0 = a1;
     });
-
-    var center = '<text x="' + cx + '" y="' + (cy - 4) + '" text-anchor="middle" font-size="' +
+    var center = '<text x="' + cx + '" y="' + (cy - 18) + '" text-anchor="middle" font-size="' +
       AX_FS + '" font-weight="' + AX_FW + '" fill="' + AX_INK + '">Total</text>' +
-      '<text x="' + cx + '" y="' + (cy + 17) + '" class="t-big" text-anchor="middle" font-size="17" ' +
-      'font-weight="600" fill="#0E1720">' + money(tot, 1) + '</text>';
-
-    $('#' + chartId).innerHTML = svg(W, H, paths + labels + center);
-    /* 项数多（下钻到理由层 7~8 项）时图例只留名称：
-       金额与占比在扇区和悬浮提示里都有，省掉才能两列排开、名字少截断 */
-    var compact = rows.length > 6;
+      '<text x="' + cx + '" y="' + (cy - 2) + '" class="t-big" text-anchor="middle" font-size="17" ' +
+      'font-weight="600" fill="' + BRAND + '">' + money(tot, 1) + '</text>';
+    $('#' + chartId).innerHTML = svg(W, H, paths + center);
+    var maxShare = rows.reduce(function (m, x) { return Math.max(m, x.share || 0); }, 0) || 1;
     $('#' + legendId).innerHTML = rows.map(function (x, i) {
-      return '<span class="li' + dv(src ? hlDim(src, key, x.k) : false) +
-        '" data-exp="' + esc(x.k) +
-        '"><i style="background:' + CAT_COLORS[i % CAT_COLORS.length] + '"></i>' +
+      var col = CAT_COLORS[i % CAT_COLORS.length];
+      var faded = src ? hlDim(src, key, x.k) : false;
+      return '<span class="li rank' + dv(faded) + '" data-exp="' + esc(x.k) + '">' +
+        '<span class="r-top"><i style="background:' + col + '"></i>' +
         '<span class="lb" title="' + esc(x.k) + ' · ' + money(x.v, 1) + ' · ' + pct(x.share) + '">' +
-        esc(x.k) + '</span>' +
-        (compact ? '' : '<b>' + money(x.v, 1) + '</b><span class="pc">' + pct(x.share) + '</span>') +
-        '</span>';
+        esc(x.k) + '</span><span class="pc">' + pct(x.share) + '</span></span>' +
+        '<span class="r-bar"><i style="width:' + ((x.share || 0) / maxShare * 100).toFixed(1) +
+        '%;background:' + col + '"></i></span>' +
+        '<span class="r-val">' + money(x.v, 1) + '</span></span>';
     }).join('');
   }
 
@@ -1959,7 +2008,8 @@
     if (hi <= lo) hi = all.length ? all[all.length - 1] : 1;
     return { lo: lo, hi: hi };
   }
-  var MX_RAMP = [[0, '#C7DFF5'], [0.3, '#E4DCE2'], [0.65, '#D9647A'], [1, '#9E1B34']];
+  /* 热力图数值色阶：浅中性 → Futuristic Blue → Trusted Blue，与全看板集团色系一致 */
+  var MX_RAMP = [[0, '#F2F5F8'], [0.35, '#B8CFE6'], [0.7, BLUE2], [1, BRAND]];
   function mxRamp(t, stops) {
     t = Math.max(0, Math.min(1, t));
     for (var i = 1; i < stops.length; i++) {
@@ -1979,7 +2029,7 @@
     return mxRamp(mxK(v, st), MX_RAMP);
   }
   function mxInk(v, st) {
-    return mxK(v, st) > 0.58 ? '#F4F7FA' : '#242424';
+    return mxK(v, st) > 0.66 ? '#FFFFFF' : '#18222D';
   }
   function renderHeat() {
     var box = $('#chHeat'); if (!box) return;
@@ -1994,6 +2044,13 @@
     var cw = (W - L - R) / cols.length, ch = 30;
     var H = T + rows.length * ch + B;
     var st = mxStats(rows);
+    var colSums = cols.map(function (_, ci) {
+      return rows.reduce(function (s, r) { return s + (r.vals[ci] || 0); }, 0);
+    });
+    var maxCol = Math.max.apply(null, colSums.concat([1]));
+    var maxRow = Math.max.apply(null, rows.map(function (r) {
+      return r.total || 0;
+    }).concat([1]));
 
     /* 列头独立成粘性 SVG：Top 15/20 图内滚动时表头固定，横向滚动时仍与数据列对齐 */
     var head = '';
@@ -2004,9 +2061,12 @@
         (dense ? -45 : -35) + ')" ' +
         'text-anchor="start" font-size="' + AX_FS + '" font-weight="' + AX_FW +
         '" fill="' + AX_INK + '">' + esc(lbl) + '</text>';
+      head += '<rect class="hmargin" x="' + (L + i * cw + 1).toFixed(1) + '" y="' + (T - 3) +
+        '" width="' + Math.max(2, cw - 2).toFixed(1) + '" height="3" fill-opacity="' +
+        Math.max(.12, colSums[i] / maxCol).toFixed(2) + '"/>';
     });
     var g = '';
-    /* 行：Top N 供应商 + 浅蓝→深红渐变数据格（无数字格无底色，无网格线） */
+    /* 行：Top N 供应商 + 浅中性→集团深蓝渐变数据格（无数字格无底色，无网格线） */
     rows.forEach(function (r, ri) {
       var y = T + ri * ch;
       g += '<text class="hrow-label" data-sup="' + esc(r.k) + '" x="' + (L - 10) +
@@ -2017,7 +2077,7 @@
         var x = L + ci * cw;
         g += '<rect class="hcell" data-sup="' + esc(r.k) + '" data-cat="' + esc(cols[ci]) +
           '" x="' + x.toFixed(1) + '" y="' + y + '" width="' + cw.toFixed(1) +
-          '" height="' + ch + '" fill="' + mxCellBg(v, st) +
+          '" height="' + ch + '" fill="' + (!v ? '#F7F9FC' : mxCellBg(v, st)) +
           '" stroke="none" pointer-events="all"/>';
         if (v > 0 && cw > 44) {
           g += '<text x="' + (x + cw / 2).toFixed(1) + '" y="' + (y + ch / 2 + 3.5) +
@@ -2025,7 +2085,11 @@
             '" pointer-events="none" fill="' + mxInk(v, st) + '">' + cellMoney(v) + '</text>';
         }
       });
-      g += '<text x="' + (L + cols.length * cw + 2) + '" y="' + (y + ch / 2 + 3.5) +
+      g += '<rect class="hrowbar" x="' + (L + cols.length * cw + 3).toFixed(1) +
+        '" y="' + (y + ch / 2 - 2.5).toFixed(1) +
+        '" width="' + Math.max(2, (r.total || 0) / maxRow * 26).toFixed(1) +
+        '" height="5" rx="2"/>';
+      g += '<text x="' + (L + cols.length * cw + 33).toFixed(1) + '" y="' + (y + ch / 2 + 3.5) +
         '" font-size="' + AX_FS + '" font-weight="' + AX_FW + '" fill="' + AX_INK +
         '">' + cellMoney(r.total || 0) + '</text>';
     });
@@ -2045,16 +2109,16 @@
       var topOff = (cardH ? cardH.getBoundingClientRect().height : 40) + T + 2;
       var lh = Math.max(100, chartH('chHeat', 462) - T - 8);
       var lg = '<defs><linearGradient id="hg" x1="0" y1="1" x2="0" y2="0">' +
-        '<stop offset="0%" stop-color="#C7DFF5"/>' +
-        '<stop offset="30%" stop-color="#E4DCE2"/>' +
-        '<stop offset="65%" stop-color="#D9647A"/>' +
-        '<stop offset="100%" stop-color="#9E1B34"/></linearGradient></defs>' +
+        '<stop offset="0%" stop-color="#F2F5F8"/>' +
+        '<stop offset="35%" stop-color="#B8CFE6"/>' +
+        '<stop offset="70%" stop-color="#2D69CD"/>' +
+        '<stop offset="100%" stop-color="#0E385E"/></linearGradient></defs>' +
         '<rect x="2" y="14" width="10" height="' + (lh - 28) +
-        '" fill="url(#hg)" stroke="#D8E0EA" stroke-width="0.6"/>' +
+        '" fill="url(#hg)" stroke="' + GRID + '" stroke-width="0.6"/>' +
         '<text x="16" y="18" font-size="10.5" font-weight="' + AX_FW +
-        '" fill="#9E1B34">' + axisMoney(st.hi || 1) + '</text>' +
+        '" fill="' + BRAND + '">' + axisMoney(st.hi || 1) + '</text>' +
         '<text x="16" y="' + (lh - 14) + '" font-size="10.5" font-weight="' + AX_FW +
-        '" fill="#0F6CBD">' + axisMoney(st.lo || 0) + '</text>';
+        '" fill="' + NEUTRAL + '">' + axisMoney(st.lo || 0) + '</text>';
       leg.style.top = Math.round(topOff) + 'px';
       leg.innerHTML = svg(48, lh, lg);
     }
@@ -2985,7 +3049,7 @@
       loadAll();
     });
 
-    // 月度图图示切换（原区域堆叠 / 双柱对比）
+    // 月度图图示切换（堆叠面积流 / Total vs Framework）
     $('#mSw').addEventListener('click', function (e) {
       var btn = e.target.closest('button[data-m]');
       if (!btn) return;
@@ -3001,7 +3065,7 @@
     // 图表交互
     $('#chMonthly').addEventListener('click', function (e) {
       /* 双柱视图：点柱下钻该月明细（区域维度在这张图里没有） */
-      var p = e.target.closest('rect.pseg');
+      var p = e.target.closest('.pseg');
       if (p) {
         var mi = +p.dataset.m;
         var mm = S.data.monthly;
@@ -3010,7 +3074,11 @@
         openDrawer(lb, '', { fm: mi + 1 });
         return;
       }
-      var r = e.target.closest('rect.seg');
+      var r = e.target.closest('.seg');
+      if (!r && S.mMode !== 'pair') {
+        var h0 = areaHit(e);
+        if (h0) r = { dataset: { reg: h0.k, m: h0.m, lvl: h0.lvl } };
+      }
       if (!r) return;
       var k = r.dataset.reg, lvl = S.monthLevel || 'region';
       /* 区域 → 城市 → 公司：点堆叠段进入下一级并把父级值写入全局筛选 */
@@ -3137,7 +3205,7 @@
 
     // 悬浮提示（月度）
     $('#chMonthly').addEventListener('mousemove', function (e) {
-      var pb = e.target.closest('rect.pseg');
+      var pb = e.target.closest('.pseg');
       if (pb && S.data) {
         var mi2 = +pb.dataset.m, isFc = pb.dataset.s === 'frm';
         var mm2 = S.data.monthly;
@@ -3151,7 +3219,11 @@
           e.clientX, e.clientY);
         return;
       }
-      var r = e.target.closest('rect.seg');
+      var r = e.target.closest('.seg');
+      if (!r && S.mMode !== 'pair') {
+        var h1 = areaHit(e);
+        if (h1) r = { dataset: { reg: h1.k, m: h1.m, lvl: h1.lvl } };
+      }
       if (!r || !S.data) { hideTip(); return; }
       var mi = +r.dataset.m, reg = r.dataset.reg;
       var s = S.data.monthly.series.find(function (x) { return x.k === reg; });
@@ -4215,7 +4287,7 @@
     var shrink = Math.pow(0.92, zoom - GEO_ZOOM);
     var styles = {}, geoms = {}, legend = {};
     bubbles.forEach(function (b) {
-      var c = b.color || '#2C5F8F';
+      var c = b.color || BRAND;
       var key = 'g_' + c.replace('#', '');
       if (!styles[key]) {
         var m = /^#?([0-9a-f]{6})$/i.exec(c || '');
