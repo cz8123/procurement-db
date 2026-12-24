@@ -35,6 +35,7 @@ FILTERS = {
     "expense": "Expense Type",
     "level": "Supplier Category",
     "region": "Region_cn",
+    "city": "City_cn",
     "company": "Company_cn",
     "method": "Procurement Method",
     "supplier": "Supplier_cn",
@@ -42,12 +43,22 @@ FILTERS = {
 
 CP_METHODS = ("SS-Exempt", "SS-Non Exempt", "Tender")
 
-# 子类别面板点选的是「聚合值」：筛选必须比聚合值，否则下钻后一条都选不中。
-# 用单表相关子查询而不是 JOIN，dash_po 的每个查询都能直接用（244 行小表，代价可忽略）
-SUB_EXPR = ('COALESCE((SELECT m."采购子类别" FROM dim_agg_采购子类别 m '
-            'WHERE m."原始值" = p."Sub-Category"), p."Sub-Category")')
-# 只有 sub 需要换表达式，其余仍是裸列名（_id() 会加引号）
-FILTER_EXPR = {"sub": SUB_EXPR}
+# 帕累托下钻的「业务子类别」口径：与父层 FC 业务类别构成中文父子层级，
+# 也与 Category Details / 热力图的业务子类别口径一致。
+# 用单表相关子查询而不是 JOIN，dash_po 的每个查询都能直接用（FC 表按单号 1:1）
+SUB_EXPR = ('COALESCE(NULLIF(TRIM((SELECT fc."业务子类别" FROM dim_fc_category fc '
+            'WHERE fc."prpo单号" = p."No.")),\'\'),\'Unassigned\')')
+# 城市 / 公司口径（2026-12-24 用户定稿）：
+# 城市取公司映射表 CityCN，公司名取英文简称 CompanyAbbreviationEN（如 SZBCSD），
+# 映射表按 CompanyAbbreviation ↔ dash_po."Company_cn" 1:1 关联，缺映射才回落原值。
+# 用相关子查询可直接嵌入任何以 p 为别名的 dash_po 查询，免重复 JOIN。
+CMAP_CITY_EXPR = ('COALESCE(NULLIF(TRIM((SELECT m."CityCN" FROM dim_company_map m '
+                  'WHERE m."CompanyAbbreviation"=p."Company_cn")),\'\'), p."City_cn")')
+CMAP_COMPANY_EXPR = ('COALESCE(NULLIF(TRIM((SELECT m."CompanyAbbreviationEN" '
+                     'FROM dim_company_map m WHERE m."CompanyAbbreviation"=p."Company_cn")),\'\'), '
+                     'p."Company_cn")')
+# 需要换表达式的筛选维度，其余仍是裸列名（_id() 会加引号）
+FILTER_EXPR = {"sub": SUB_EXPR, "city": CMAP_CITY_EXPR, "company": CMAP_COMPANY_EXPR}
 
 # 区域图例统一英文：Region_en 里「二手车 / 多品牌」都写成 Others 会撞名，
 # 所以这里给一份全站唯一对照（取不到就回落中文原值）
@@ -121,7 +132,8 @@ def _cached(key, build):
 # 整响应缓存：只缓存 GET 的只读聚合接口，命中条件同样是「库没被改过」。
 # 刷新一次页面会重复请求同一组参数（默认财年 + 无筛选），缓存后基本 0ms；
 # 一旦导入/改行改了 mtime，全部自动失效。
-_JSON_CACHE_PATHS = ("/api/board/data", "/api/board/top",
+_JSON_CACHE_PATHS = ("/api/board/data", "/api/board/top", "/api/board/heat",
+                     "/api/board/matrix",
                      "/api/board/contracts", "/api/board/options",
                      "/api/board/detail", "/api/board/detail/values",
                      "/api/board/method-drill", "/api/board/geo")
@@ -170,12 +182,16 @@ def _json_cache_store(resp):
 #     contracts = fcqs()                      → cur/page/size/sort/dir
 #   改前端默认参数（如默认排序）时同步这里，否则预热白做。
 # ---------------------------------------------------------------------------
+# URLSearchParams 按参数名字母序序列化，预热 URL 必须逐字一致才能命中缓存
+_TRI_WARMUP = ("closed=exclude&cur=RMB&internal=exclude&mkt=exclude&"
+               "oemp=exclude&pa=exclude&vehicle=exclude")
 WARMUP_URLS = (
     "/api/board/options",
-    "/api/board/data?cur=RMB",
+    "/api/board/data?" + _TRI_WARMUP,
+    "/api/board/heat?" + _TRI_WARMUP.replace("oemp=exclude", "n=10&dim=sub&oemp=exclude"),
     "/api/board/contracts?cur=RMB&page=1&size=50&sort=start&dir=desc",
 )
-WARMUP_TOP = "/api/board/top?cur=RMB"
+WARMUP_TOP = "/api/board/top?" + _TRI_WARMUP
 
 
 def _ensure_board_indexes():
@@ -219,16 +235,8 @@ def warm_up(app, log=print):
         log("  预热 %-56s %6.0fms" % (url, (time.time() - t0) * 1000))
         return resp
 
-    fy = None
     for url in WARMUP_URLS:
-        resp = hit(url)
-        if resp is not None and url.startswith("/api/board/data"):
-            try:
-                fy = (resp.get_json(silent=True) or {}).get("fy")
-            except Exception:  # noqa: BLE001
-                fy = None
-    # 前端在 data 返回后才知道当前财年，Top10 请求会带上它
-    hit(WARMUP_TOP + ("&fy=%s" % fy if fy else ""))
+        hit(url)
 
     cost = time.time() - t_all
     log("看板缓存预热完成：%d/%d，用时 %.1fs" % (ok, total, cost))
@@ -301,6 +309,28 @@ def supplier_en_map(con):
     return m
 
 
+# 六枚三段式开关：only=仅含命中项 / exclude=不含命中项（默认） / include=包含（不加条件）
+# 兼容旧参数：是 → include，否 → exclude
+TRI_SWITCHES = (
+    ("internal", "是否内部采购", "是"),
+    ("oemp", "是否厂家采购", "是"),
+    ("pa", "厂家指定供应商", "是"),
+    ("vehicle", "业务子类别", "整车"),
+    ("mkt", "市场活动类型", "厂家联合"),
+)
+TRI_MODES = ("only", "exclude", "include")
+
+
+def _tri_mode(args, key):
+    vals = [v.strip().lower() for v in args.getlist(key) if v not in ("", None)]
+    v = vals[0] if vals else ""
+    if v in ("only", "仅含"):
+        return "only"
+    if v in ("include", "包含", "是", "yes", "1", "true"):
+        return "include"
+    return "exclude"
+
+
 def _filters(args, direct_fc=False):
     """direct_fc: 调用方的 FROM 已 LEFT JOIN dim_fc_category fc，可直接用 fc.列 判定，
     省掉每个筛选条件一次 46k 行的单号子查询（/data 走这条快路径）。"""
@@ -316,12 +346,8 @@ def _filters(args, direct_fc=False):
         params.extend(vals)
     # 全局 Category（业务类别）与其下级 cat1（业务子类别）：FC 表按单号子查询，
     # 两级同时选中时是 AND 关系，且不影响 Detail 表格原有的采购类别列口径
-    for key, col in (("category", "业务类别"), ("cat1", "业务子类别"),
-                     ("internal", "是否内部采购"), ("oemp", "是否厂家采购")):
+    for key, col in (("category", "业务类别"), ("cat1", "业务子类别")):
         vals = [v for v in args.getlist(key) if v not in ("", None)]
-        # 看板默认排除内部采购 / 厂家采购：不传参时按「否」处理（与前端药丸默认态一致）
-        if key in ("internal", "oemp") and not vals:
-            vals = ["否"]
         if vals:
             ph = ",".join("?" * len(vals))
             if direct_fc:
@@ -330,15 +356,35 @@ def _filters(args, direct_fc=False):
                 parts.append('p."No." IN (SELECT fc."prpo单号" FROM dim_fc_category fc '
                              'WHERE fc."%s" IN (%s))' % (col, ph))
             params.extend(vals)
-    # Closed 公司开关：dim_company_map."Closed" 为空视为「否」，默认筛「否」保持全量；
-    # 拨到「是」时只保留 Closed=是 的供应商（Company 与 Supplier_cn 同为「英文-中文」格式）
+    # 六枚三段式开关：only=仅含命中项 / exclude=不含命中项（默认） / include=包含全部
+    # vehicle 对应 FC「业务子类别」='整车'；mkt 对应 FC「市场活动类型」='厂家联合'
+    for key, col, hit in TRI_SWITCHES:
+        mode = _tri_mode(args, key)
+        if mode == "include":
+            continue
+        if mode == "only":
+            if direct_fc:
+                parts.append('fc."%s" = ?' % col)
+            else:
+                parts.append('EXISTS (SELECT 1 FROM dim_fc_category fc '
+                             'WHERE fc."prpo单号"=p."No." AND fc."%s" = ?)' % col)
+        else:  # exclude（默认）
+            if direct_fc:
+                parts.append('COALESCE(fc."%s",\'\') <> ?' % col)
+            else:
+                parts.append('NOT EXISTS (SELECT 1 FROM dim_fc_category fc '
+                             'WHERE fc."prpo单号"=p."No." AND fc."%s" = ?)' % col)
+        params.append(hit)
+    # Closed 公司开关：同上三段式（默认不含 Closed 公司）。
     # Closed 是公司/门店口径：映射表 CompanyAbbreviation ↔ 看板 Company_cn（不是供应商全名）
     cm = ('EXISTS (SELECT 1 FROM dim_company_map m '
           'WHERE UPPER(TRIM(COALESCE(m."Closed",""))) IN (\'YES\',\'是\',\'1\',\'TRUE\') '
           'AND m."CompanyAbbreviation"=p."Company_cn")')
-    closed_vals = [v for v in args.getlist("closed") if v not in ("", None)]
-    closed_on = (closed_vals or ["否"])[0] in ("是", "Yes", "yes", "YES", "1", "true")
-    parts.append(cm if closed_on else 'NOT ' + cm)
+    closed_mode = _tri_mode(args, "closed")
+    if closed_mode == "only":
+        parts.append(cm)
+    elif closed_mode == "exclude":
+        parts.append('NOT ' + cm)
     # 「理由」只存在于 fct_prpo（dash_po 无此列）：用单号子查询接入，避免每次查询都 JOIN
     for key, col in REASON_FILTERS.items():
         vals = [v for v in args.getlist(key) if v not in ("", None)]
@@ -349,9 +395,11 @@ def _filters(args, direct_fc=False):
     return parts, params
 
 
-def _scope(args, fy, extra=None, direct_fc=False):
+def _scope(args, fy, extra=None, direct_fc=False, ignore_args_fy=False):
     """返回 (WHERE 片段, 参数)，已带财年。
-    dateFrom / dateTo 是 Detail 页的日期范围切片器（ISO 字符串，闭区间）。"""
+    dateFrom / dateTo 是日期范围切片器（ISO 字符串，闭区间）。
+    fy 参数可重复出现（财年多选）：多个财年按 OR 合并各自的日期区间；
+    ignore_args_fy=True 供同比 prev_fy 查询使用，避免被当前多选财年覆盖。"""
     parts, params = _filters(args, direct_fc=direct_fc)
     d1 = (args.get("dateFrom") or "").strip()
     d2 = (args.get("dateTo") or "").strip()
@@ -361,15 +409,24 @@ def _scope(args, fy, extra=None, direct_fc=False):
     if d2:
         parts.append('p."Date" <= ?')
         params.append(d2)
-    # 指定了日期范围就以日期为准，不再叠加财年（Detail 的日期切片器可跨财年）
-    has_date = bool(d1 or d2)
-    if has_date:
+    # 指定了日期范围就以日期为准，不再叠加财年（日期切片器可跨财年）
+    if d1 or d2:
         return " AND ".join(parts + list(extra or [])), params
     # 财年改走日期区间：dash_po.Date 有索引，避免 46k 行全表扫描后再回日历表比对
     fyrange = ('p."Date" BETWEEN (SELECT MIN("Date") FROM dash_calendar '
                'WHERE "FiscalYearName"=?) AND (SELECT MAX("Date") FROM dash_calendar '
                'WHERE "FiscalYearName"=?)')
-    return " AND ".join([fyrange] + parts + list(extra or [])), [fy, fy] + params
+    fys = [] if ignore_args_fy else [v.strip() for v in args.getlist("fy") if v and v.strip()]
+    if not fys and fy:
+        fys = [fy]
+    if len(fys) <= 1:
+        f = fys[0] if fys else fy
+        return " AND ".join([fyrange] + parts + list(extra or [])), [f, f] + params
+    ors, fparams = [], []
+    for f in fys:
+        ors.append(fyrange)
+        fparams.extend([f, f])
+    return " AND ".join(["(" + " OR ".join(ors) + ")"] + parts + list(extra or [])), fparams + params
 
 
 def _fy_list(c):
@@ -440,15 +497,17 @@ def _build_options(regs=(), cats=()):
                 continue
             extra, extra_p = [], []
             # Company 是 Region 的下级：选中区域后只展示这些区域下的公司
-            if key == "company":
-                if regs:
-                    extra.append('%s IN (%s)' % (_id(FILTERS["region"]),
-                                                 ",".join("?" * len(regs))))
-                    extra_p.extend(regs)
+            if key == "company" and regs:
+                extra.append('%s IN (%s)' % (_id(FILTERS["region"]),
+                                             ",".join("?" * len(regs))))
+                extra_p.extend(regs)
+            # 城市 / 公司走公司映射表口径（CityCN / CompanyAbbreviationEN）
+            expr = FILTER_EXPR.get(key) or _id(col)
+            tbl = 'dash_po p' if key in ("city", "company") else 'dash_po'
             rows = c.execute(
-                'SELECT %s AS v, COUNT(*) AS n FROM dash_po WHERE %s IS NOT NULL '
+                'SELECT %s AS v, COUNT(*) AS n FROM %s WHERE %s IS NOT NULL '
                 'AND TRIM(%s)<>\'\' %s GROUP BY 1 ORDER BY n DESC'
-                % (_id(col), _id(col), _id(col),
+                % (expr, tbl, expr, expr,
                    (' AND ' + " AND ".join(extra)) if extra else ''), extra_p).fetchall()
             out["options"][key] = [{"v": r["v"], "n": r["n"]} for r in rows]
         # 全局 Category = 业务类别；cat1 = 业务子类别（按选中的业务类别级联）
@@ -501,13 +560,14 @@ def data():
                 'SUM(CASE WHEN p."Procurement Method" IN %s THEN p."Total Price" END) cp, '
                 'SUM(COALESCE(p."PO Paid",0)) po_paid, '
                 'COUNT(p."No.") txn, COUNT(DISTINCT p."Supplier_cn") suppliers, '
-                'COUNT(DISTINCT p."Company_cn") stores, COUNT(DISTINCT fc."业务类别") cats '
+                'COUNT(DISTINCT ' + CMAP_COMPANY_EXPR + ') stores, '
+                'COUNT(DISTINCT fc."业务类别") cats '
                 + base) % cp_in
         spec["kpi"] = ksql
         row = dict(c.execute(ksql, params).fetchone())
         prv = {}
         if pfy:
-            pwhere, pparams = _scope(request.args, pfy, direct_fc=True)
+            pwhere, pparams = _scope(request.args, pfy, direct_fc=True, ignore_args_fy=True)
             pbase = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
                      + fcjoin + 'WHERE ' + pwhere)
             prv = dict(c.execute(
@@ -515,11 +575,12 @@ def data():
                  'SUM(CASE WHEN p."Procurement Method" IN %s THEN p."Total Price" END) cp, '
                  'SUM(COALESCE(p."PO Paid",0)) po_paid, '
                  'COUNT(p."No.") txn, COUNT(DISTINCT p."Supplier_cn") suppliers, '
-                 'COUNT(DISTINCT p."Company_cn") stores, COUNT(DISTINCT fc."业务类别") cats '
+                 'COUNT(DISTINCT ' + CMAP_COMPANY_EXPR + ') stores, '
+                'COUNT(DISTINCT fc."业务类别") cats '
                  + pbase) % cp_in, pparams).fetchone())
 
         days = _median_days(c, where, params)
-        pdays = _median_days(c, *_scope(request.args, pfy, direct_fc=True)) if pfy else None
+        pdays = _median_days(c, *_scope(request.args, pfy, direct_fc=True, ignore_args_fy=True)) if pfy else None
 
         kpi = [
             {"k": "amount", "label": "Total Spend", "fmt": "money",
@@ -543,11 +604,18 @@ def data():
             if k.get("pv") is not None:
                 k["pv"] = _num(k["pv"])
 
-        # ---------------- Chart 1 月度：Total vs Framework Contract（双柱）
+        # ---------------- Chart 1 月度：区域堆叠（支持下钻 Region → City → Company）
         # 两个系列同口径：Total = 全部采购申请；Frame = 通过框架协议方式申请的部分
         # （判据与执行率一致，用原始值 'Ongoing Frame Contract'，不映射）
+        # mLevel 控制堆叠维度：region（默认） / city / company；下钻时由全局筛选限定父级
+        mlevel = request.args.get("mLevel") or "region"
+        if mlevel not in ("region", "city", "company"):
+            mlevel = "region"
+        m_expr = {"region": 'p."Region_cn"',
+                  "city": CMAP_CITY_EXPR,
+                  "company": CMAP_COMPANY_EXPR}[mlevel]
         msql = ('SELECT c."FiscalMonthNumber" fm, '
-                'COALESCE(NULLIF(TRIM(p."Region_cn"),\'\'),\'Unassigned\') r, '
+                'COALESCE(NULLIF(TRIM(' + m_expr + '),\'\'),\'Unassigned\') r, '
                 'SUM(p."Total Price") v, '
                 'SUM(CASE WHEN p."Exception Reason" = ? '
                 'THEN p."Total Price" ELSE 0 END) frm ' + base + ' GROUP BY 1,2')
@@ -568,14 +636,16 @@ def data():
             if reg not in reg_sum:
                 reg_sum[reg] = [0.0] * 12
             reg_sum[reg][fm - 1] = round(reg_sum[reg][fm - 1] + v, 2)
-        # 区域按财年总额降序，图例与堆叠顺序稳定；l = 图例英文名（k 仍是中文，筛选照旧）
+        # 按财年总额降序，图例与堆叠顺序稳定；区域层给英文图例，城市/公司层用中文原名
         order = sorted(reg_sum, key=lambda k: -sum(reg_sum[k]))
-        series = [{"k": k, "l": REGION_EN.get(k, k), "vals": reg_sum[k]} for k in order]
+        series = [{"k": k,
+                   "l": (REGION_EN.get(k, k) if mlevel == "region" else k),
+                   "vals": reg_sum[k]} for k in order]
 
         # 上期总额序列（保留给口径说明/未来对比用；双柱图本身不再画虚线）
         prev_line = [0.0] * 12
         if pfy:
-            pwhere, pparams = _scope(request.args, pfy, direct_fc=True)
+            pwhere, pparams = _scope(request.args, pfy, direct_fc=True, ignore_args_fy=True)
             psql = ('SELECT c."FiscalMonthNumber" fm, SUM(p."Total Price") v '
                     'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
                     'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." WHERE '
@@ -586,6 +656,7 @@ def data():
                     prev_line[r["fm"] - 1] = round(r["v"] or 0, 2)
 
         monthly = {"labels": labels, "labelsLong": labels_long,
+                   "level": mlevel,
                    "series": series, "total": tot_s, "frame": frm_s,
                    "cur": tot_s, "prev": prev_line}
 
@@ -603,17 +674,12 @@ def data():
             acc += r["v"] or 0
             r["cum"] = round(acc / tot, 4) if tot else None
             r["share"] = round((r["v"] or 0) / tot, 4) if tot else None
-        # 每个类别下的采购子类别（Table - 采购子类别 → dash_po."Sub-Category"）
-        # 子类别有聚合（dim_agg_采购子类别：244 个原始值 → 144 个聚合名），
-        # 表格与下钻一律用聚合值，和用户在管理台维护的映射保持同步
-        # subMap = 金额最高的那一条（表格折叠态显示）；subsMap = 全部明细（展开时显示）
+        # 下钻层同父层口径：FC 业务类别 → FC 业务子类别（中文短名，与 Category Details 一致）
+        # subMap = 金额最高的那一条；subsMap = 全部明细
         sbase = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
-                 + fcjoin +
-                 'LEFT JOIN dim_agg_采购子类别 sm ON sm."原始值" = p."Sub-Category" '
-                 'WHERE ' + where)
+                 + fcjoin + 'WHERE ' + where)
         ssql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') cat, '
-                'COALESCE(NULLIF(TRIM(sm."采购子类别"),\'\'), '
-                'NULLIF(TRIM(p."Sub-Category"),\'\'), \'Unassigned\') sub, '
+                'COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\') sub, '
                 'SUM(p."Total Price") v, COUNT(p."No.") n, '
                 'SUM(COALESCE(p."PO Paid",0)) po_paid, '
                 'COUNT(DISTINCT p."Supplier_cn") sup ' + sbase +
@@ -686,18 +752,25 @@ def data():
         spec["top"] = tsql
         top = _with_en([dict(r) for r in c.execute(tsql, params)], c)
 
-        # 热力：列 = 金额前 10 的业务子类别，行 = Top10 供应商
-        ctsql = ('SELECT COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\') k, '
-                 'SUM(p."Total Price") v ' + base + ' GROUP BY 1 ORDER BY v DESC LIMIT 10')
-        cols = [r["k"] for r in c.execute(ctsql, params)]
+        # 热力：行 = Top10 供应商；列 = 业务类别（按这 10 家供应商金额降序）
+        sup_expr = 'COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\')'
+        cat_expr = 'COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\')'
         names = [r["k"] for r in top]
-        heat = {"cols": cols, "rows": []}
+        cols = []
+        col_totals = {}
+        if names:
+            ph = ",".join("?" * len(names))
+            ctsql = ('SELECT ' + cat_expr + ' k, SUM(p."Total Price") v ' + base +
+                     ' AND ' + sup_expr + ' IN (%s) GROUP BY 1 ORDER BY v DESC LIMIT 12' % ph)
+            spec["heat_cols"] = ctsql
+            col_rows = [dict(r) for r in c.execute(ctsql, params + names)]
+            cols = [r["k"] for r in col_rows]
+            col_totals = {r["k"]: round(r["v"] or 0, 2) for r in col_rows}
+        heat = {"cols": cols, "rows": [], "dim": "cat", "n": 10,
+                "col_totals": col_totals}
         if names and cols:
             ph = ",".join("?" * len(names))
             pc = ",".join("?" * len(cols))
-            # 取值表达式要与上面的 COALESCE 一致，否则「Unassigned」行匹配不到 NULL
-            sup_expr = 'COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\')'
-            cat_expr = 'COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\')'
             cell = {}
             hsql = ('SELECT ' + sup_expr + ' s, ' + cat_expr + ' cat, '
                     'SUM(p."Total Price") v ' + base +
@@ -709,7 +782,8 @@ def data():
             mx = max(cell.values()) if cell else 0
             en_map = {r["k"]: r.get("en") for r in top}
             heat["rows"] = [{"k": nm, "en": en_map.get(nm),
-                             "vals": [round(cell.get((nm, ct), 0), 2) for ct in cols]}
+                             "vals": [round(cell.get((nm, ct), 0), 2) for ct in cols],
+                             "total": round(sum(cell.get((nm, ct), 0) for ct in cols), 2)}
                             for nm in names]
             heat["max"] = round(mx, 2)
 
@@ -732,12 +806,147 @@ def data():
                 "filters": dict(
                     {k: request.args.getlist(k) for k in
                      ("brand", "category", "expense", "supplier_attr", "region", "company",
-                      "cat1", "internal", "oemp", "closed") if request.args.getlist(k)},
-                    **{k: ["否"] for k in ("internal", "oemp", "closed")
-                       if not request.args.getlist(k)}),
+                      "cat1") if request.args.getlist(k)},
+                    **{k: [_tri_mode(request.args, k)]
+                       for k in ("internal", "oemp", "closed", "pa", "vehicle", "mkt")}),
                 "cpMethods": list(CP_METHODS),
             },
         })
+    finally:
+        c.close()
+
+
+# ---------------------------------------------------- heat (TopN × 子类别)
+@board_bp.get("/heat")
+def heat():
+    """热力图数据：行 = 当前筛选下金额前 n 名供应商（n 可选，默认 10），
+    列 = 业务类别（dim=cat，默认）或业务子类别（dim=sub），按金额降序；
+    卡片右上角 Top N 与维度下拉切换时只重取这一张图。"""
+    c = con()
+    try:
+        fys = _fy_list(c)
+        fy = request.args.get("fy") or (fys[-1] if fys else None)
+        if not fy:
+            return jsonify({"error": "dash_po 为空，请先运行 dash_build.py"}), 400
+        try:
+            n = int(request.args.get("n") or 10)
+        except (TypeError, ValueError):
+            n = 10
+        n = min(max(n, 3), 50)
+        dim = request.args.get("dim") or "cat"
+        if dim not in ("cat", "sub"):
+            dim = "cat"
+        where, params = _scope(request.args, fy, direct_fc=True)
+        fcjoin = 'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." '
+        base = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                + fcjoin + 'WHERE ' + where)
+        sup_expr = 'COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\')'
+        cat_expr = ('COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\')'
+                    if dim == 'cat' else
+                    'COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\')')
+        # 行：金额前 n 的供应商
+        tsql = ('SELECT ' + sup_expr + ' k, SUM(p."Total Price") v ' + base +
+                ' GROUP BY 1 ORDER BY v DESC LIMIT ?')
+        top = _with_en([dict(r) for r in c.execute(tsql, params + [n])], c)
+        # 列：业务类别（全部，≤12）或业务子类别（有金额的尽量全展示，≤24），按这 n 家供应商的合计金额排序
+        names = [r["k"] for r in top]
+        cols = []
+        col_totals = {}
+        if names:
+            ph = ",".join("?" * len(names))
+            ctsql = ('SELECT ' + cat_expr + ' k, SUM(p."Total Price") v ' + base +
+                     ' AND ' + sup_expr + ' IN (%s) GROUP BY 1 ORDER BY v DESC LIMIT %s'
+                     % (ph, 12 if dim == 'cat' else 24))
+            col_rows = [dict(r) for r in c.execute(ctsql, params + names)]
+            cols = [r["k"] for r in col_rows]
+            col_totals = {r["k"]: round(r["v"] or 0, 2) for r in col_rows}
+        out = {"cols": [{"k": k, "total": col_totals.get(k, 0)} for k in cols],
+               "rows": [], "n": n, "dim": dim, "max": 0}
+        if names and cols:
+            ph = ",".join("?" * len(names))
+            pc = ",".join("?" * len(cols))
+            cell = {}
+            hsql = ('SELECT ' + sup_expr + ' s, ' + cat_expr + ' cat, SUM(p."Total Price") v '
+                    + base + ' AND ' + sup_expr + ' IN (%s) AND ' % ph + cat_expr +
+                    ' IN (%s) GROUP BY 1,2' % pc)
+            for r in c.execute(hsql, params + names + cols):
+                cell[(r["s"], r["cat"])] = r["v"] or 0
+            mx = max(cell.values()) if cell else 0
+            en_map = {r["k"]: r.get("en") for r in top}
+            out["rows"] = [{"k": nm, "en": en_map.get(nm),
+                            "vals": [round(cell.get((nm, ct), 0), 2) for ct in cols],
+                            "total": round(sum(cell.get((nm, ct), 0) for ct in cols), 2)}
+                           for nm in names]
+            out["max"] = round(mx, 2)
+        return jsonify(out)
+    finally:
+        c.close()
+
+
+# ---------------------------------------------------- matrix (TopN Suppliers × Business Category / Sub-category)
+@board_bp.get("/matrix")
+def matrix():
+    """横向大表：列 = Top N 供应商，行 = 业务类别 / 业务子类别，单元格 = 采购额。
+    列标题带 Top 切片器（n），行标题带业务类别 / 子类别切片器（cat / sub）。
+    其余筛选与全站一致，走 _scope。"""
+    c = con()
+    try:
+        fys = _fy_list(c)
+        fy = request.args.get("fy") or (fys[-1] if fys else None)
+        if not fy:
+            return jsonify({"error": "dash_po 为空，请先运行 dash_build.py"}), 400
+        try:
+            n = int(request.args.get("n") or 10)
+        except (TypeError, ValueError):
+            n = 10
+        n = min(max(n, 3), 50)
+        where, params = _scope(request.args, fy, direct_fc=True)
+        fcjoin = 'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." '
+        base = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                + fcjoin + 'WHERE ' + where)
+        sup_expr = 'COALESCE(NULLIF(TRIM(p."Supplier_cn"),\'\'),\'Unassigned\')'
+        cat_expr = 'COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\')'
+        sub_expr = 'COALESCE(NULLIF(TRIM(fc."业务子类别"),\'\'),\'Unassigned\')'
+        # 列：当前筛选下金额前 n 的供应商
+        tsql = ('SELECT ' + sup_expr + ' k, SUM(p."Total Price") v ' + base +
+                ' GROUP BY 1 ORDER BY v DESC LIMIT ?')
+        top = _with_en([dict(r) for r in c.execute(tsql, params + [n])], c)
+        names = [r["k"] for r in top]
+        out = {"cols": [{"k": r["k"], "en": r.get("en"), "total": round(r["v"] or 0, 2)}
+                        for r in top], "rows": [], "n": n, "max": 0}
+        if not names:
+            return jsonify(out)
+        ph = ",".join("?" * len(names))
+        # 行切片器（业务类别 / 业务子类别）
+        row_where, row_params = '', []
+        cats = [v for v in request.args.getlist("cat") if v]
+        subs = [v for v in request.args.getlist("sub") if v]
+        if cats:
+            row_where += ' AND ' + cat_expr + ' IN (%s)' % ",".join("?" * len(cats))
+            row_params.extend(cats)
+        if subs:
+            row_where += ' AND ' + sub_expr + ' IN (%s)' % ",".join("?" * len(subs))
+            row_params.extend(subs)
+        rsql = ('SELECT ' + cat_expr + ' cat, ' + sub_expr + ' sub, '
+                'SUM(p."Total Price") v ' + base + ' AND ' + sup_expr +
+                ' IN (%s)' % ph + row_where + ' GROUP BY 1,2 ORDER BY v DESC LIMIT 60')
+        rowdefs = [dict(r) for r in c.execute(rsql, params + names + row_params)]
+        if not rowdefs:
+            return jsonify(out)
+        subs_list = [r["sub"] for r in rowdefs]
+        sp = ",".join("?" * len(subs_list))
+        cell = {}
+        hsql = ('SELECT ' + sup_expr + ' s, ' + sub_expr + ' sub, '
+                'SUM(p."Total Price") v ' + base + ' AND ' + sup_expr +
+                ' IN (%s) AND ' % ph + sub_expr + ' IN (%s) GROUP BY 1,2' % sp)
+        for r in c.execute(hsql, params + names + subs_list):
+            cell[(r["s"], r["sub"])] = r["v"] or 0
+        out["rows"] = [{"cat": r["cat"], "k": r["sub"],
+                        "vals": [round(cell.get((nm, r["sub"]), 0), 2) for nm in names],
+                        "total": round(sum(cell.get((nm, r["sub"]), 0) for nm in names), 2)}
+                       for r in rowdefs]
+        out["max"] = round(max(cell.values()) if cell else 0, 2)
+        return jsonify(out)
     finally:
         c.close()
 
@@ -808,13 +1017,13 @@ def top_suppliers():
 # -------------------------------------------------------------------- rows
 _SORTS = {
     "date": 'p."Date"', "amount": 'p."Total Price"', "days": 'p."Time Taken"',
-    "supplier": 'p."Supplier_cn"', "company": 'p."Company_cn"',
+    "supplier": 'p."Supplier_cn"', "company": CMAP_COMPANY_EXPR,
     "category": 'p."Category"', "no": 'p."No."', "expense": 'p."Expense Type"',
     "poPaid": 'p."PO Paid"',
 }
 
 _ROWS_SELECT = (
-    'p."No." no, p."Date" date, p."Company_cn" company, p."Region_cn" region, '
+    'p."No." no, p."Date" date, ' + CMAP_COMPANY_EXPR + ' company, p."Region_cn" region, '
     'p."Brand" brand, p."Department" dept, p."Category" category, '
     'p."Expense Type" expense, p."Procurement Method" method, '
     'p."Supplier_cn" supplier, p."Total Price" amount, p."Time Taken" days, '
@@ -859,7 +1068,7 @@ def rows():
         base = 'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE ' + where
         # by=company：抽屉按公司聚合（一行一家公司），不再逐单列出
         if by_company:
-            return jsonify(_company_rows(c, base, params, page, size, request.args))
+            return jsonify(_company_rows(c, base, params, page, size, request.args, where))
         sort = _SORTS.get(request.args.get("sort", "date"), 'p."Date"')
         dirn = "ASC" if request.args.get("dir") == "asc" else "DESC"
         total = c.execute("SELECT COUNT(*) " + base, params).fetchone()[0]
@@ -879,9 +1088,10 @@ _AG_SORTS = {"amount": "amount", "poPaid": "paid", "n": "n", "days": "days",
              "sup": "sup", "company": "company", "region": "region"}
 
 
-def _company_rows(c, base, params, page, size, args):
-    """按公司聚合的下钻：公司 / 区域 / 单数 / 供应商数 / 采购额 / PO Paid / 平均周期"""
-    grp = ('SELECT p."Company_cn" company, '
+def _company_rows(c, base, params, page, size, args, where=""):
+    """按公司聚合的下钻：公司 / 区域 / 单数 / 供应商数 / 采购额 / PO Paid；
+    每行附 docs（单据级：单号/日期/说明 + FC 业务类别/业务子类别），抽屉逐单展示。"""
+    grp = ('SELECT ' + CMAP_COMPANY_EXPR + ' company, '
            'COALESCE(NULLIF(TRIM(p."Region_cn"),\'\'),\'—\') region, '
            'COUNT(*) n, COUNT(DISTINCT p."Supplier_cn") sup, '
            'SUM(p."Total Price") amount, SUM(COALESCE(p."PO Paid",0)) paid, '
@@ -898,9 +1108,79 @@ def _company_rows(c, base, params, page, size, args):
         d["days"] = round(d["days"], 1) if d["days"] is not None else None
         d["amount"] = _num(d["amount"])
         d["poPaid"] = _num(d["poPaid"])
+        d["docs"] = []
         data.append(d)
+    if data:
+        # 每家公司附上本筛选范围内的单据（单号/日期/说明），抽屉的 Description 列逐条展示。
+        # 按「公司 + 区域」分组，这里用映射后的英文简称 IN (...) 一次取回再按公司归集。
+        names = sorted({d["company"] for d in data if d["company"] is not None})
+        conds, extra = [], []
+        if names:
+            conds.append('%s IN (%s)' % (CMAP_COMPANY_EXPR, ",".join("?" * len(names))))
+            extra.extend(names)
+        if conds:
+            dsql = ('SELECT ' + CMAP_COMPANY_EXPR + ' company, p."No." no, p."Date" date, p."Note" note, '
+                    'fc."业务类别" cat, fc."业务子类别" sub '
+                    'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
+                    'LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No." '
+                    'WHERE ' + (where or '1=1') + ' AND (' + " OR ".join(conds) + ') '
+                    'ORDER BY p."Date" DESC, p."No." ASC')
+            docs = {}
+            for r in c.execute(dsql, params + extra):
+                docs.setdefault(r["company"], []).append(
+                    {"no": r["no"], "date": r["date"], "note": (r["note"] or "").strip(),
+                     "cat": r["cat"] or "", "sub": r["sub"] or ""})
+            for d in data:
+                d["docs"] = docs.get(d["company"], [])
     return {"total": total or 0, "page": page, "size": size, "by": "company",
             "amount": _num(amt), "poPaid": _num(paid), "rows": data}
+
+
+# -------------------------------------------------------------------- Overview 视图导出
+# 导出列 = 当前 Overview 页面上出现的业务字段（侧栏筛选 + 图表维度 + 明细数值），
+# 且仅保留当前筛选结果中有值的列；不含页面已下线的采购 Sub-Category。
+_EXPORT_PAGE_FIELDS = [
+    ("No.", 'p."No."', False),
+    ("Date", 'p."Date"', False),
+    ("Fiscal Month", 'c."FiscalMonthNumber"', False),
+    ("Company", CMAP_COMPANY_EXPR, False),
+    ("Region", 'p."Region_cn"', False),
+    ("City", CMAP_CITY_EXPR, False),
+    ("Brand", 'p."Brand"', False),
+    ("Business Category", 'fc."业务类别"', False),
+    ("Business Sub-category", 'fc."业务子类别"', False),
+    ("Insurance Category", 'fc."保险类别"', False),
+    ("Marketing Activity Type", 'fc."市场活动类型"', False),
+    # 六枚三段开关对应的行属性（Yes / No），与侧栏开关同口径
+    ("Internal", "CASE WHEN COALESCE(fc.\"是否内部采购\",'')='是' THEN 'Yes' ELSE 'No' END", False),
+    ("Principal", "CASE WHEN COALESCE(fc.\"是否厂家采购\",'')='是' THEN 'Yes' ELSE 'No' END", False),
+    ("Closed", ("CASE WHEN EXISTS (SELECT 1 FROM dim_company_map m "
+                "WHERE UPPER(TRIM(COALESCE(m.\"Closed\",\"\"))) IN ('YES','是','1','TRUE') "
+                "AND m.\"CompanyAbbreviation\"=p.\"Company_cn\") THEN 'Yes' ELSE 'No' END"), False),
+    ("PA Appointed", "CASE WHEN COALESCE(fc.\"厂家指定供应商\",'')='是' THEN 'Yes' ELSE 'No' END", False),
+    ("Vehicle", "CASE WHEN COALESCE(fc.\"业务子类别\",'')='整车' THEN 'Yes' ELSE 'No' END", False),
+    ("PA Marketing", "CASE WHEN COALESCE(fc.\"市场活动类型\",'')='厂家联合' THEN 'Yes' ELSE 'No' END", False),
+    ("Supplier", 'p."Supplier_cn"', False),
+    ("Expense Type", 'p."Expense Type"', False),
+    ("Procurement Method", 'p."Procurement Method"', False),
+    ("Exemption Reason",
+     'COALESCE(mx."豁免单一来源的理由", NULLIF(TRIM(f."豁免单一来源的理由"),\'\'))', False),
+    ("Single Source Reason",
+     'COALESCE(ms."单一来源采购理由", NULLIF(TRIM(f."单一来源采购理由"),\'\'))', False),
+    ("PRPO Amount", 'p."Total Price"', True),
+    ("PO Paid", 'p."PO Paid"', True),
+    ("Days", 'p."Time Taken"', False),
+    ("Budget Type", 'p."Budget Type"', False),
+    ("Supplier Category", 'p."Supplier Category"', False),
+    ("Note", 'p."Note"', False),
+]
+_EXPORT_PAGE_BASE = (
+    'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date"'
+    ' LEFT JOIN dim_fc_category fc ON fc."prpo单号"=p."No."'
+    ' LEFT JOIN fct_prpo f ON f."表单编号"=p."No."'
+    ' LEFT JOIN dim_agg_豁免单一来源的理由 mx ON mx."原始值"=f."豁免单一来源的理由"'
+    ' LEFT JOIN dim_agg_单一来源采购理由 ms ON ms."原始值"=f."单一来源采购理由"'
+    ' WHERE ')
 
 
 @board_bp.get("/export.csv")
@@ -913,6 +1193,55 @@ def export_csv():
         where, params = _rows_where(request.args, fy)
         sort = _SORTS.get(request.args.get("sort", "date"), 'p."Date"')
         dirn = "ASC" if request.args.get("dir") == "asc" else "DESC"
+        raw_fields = (request.args.get("fields") or "").strip()
+        if raw_fields == "auto":
+            # Overview 导出 = 当前页面字段，且仅保留当前筛选结果中有值的列
+            fields = _EXPORT_PAGE_FIELDS
+            calc_base = _EXPORT_PAGE_BASE + where
+            exprs = ['SUM(CASE WHEN (%s) IS NOT NULL AND TRIM(CAST(%s AS TEXT)) <> \'\' THEN 1 ELSE 0 END) f%d'
+                     % (expr, expr, i) for i, (_, expr, _) in enumerate(fields)]
+            row = c.execute('SELECT ' + ', '.join(exprs) + ' ' + calc_base, params).fetchone()
+            picked = [fields[i] for i in range(len(fields)) if row["f%d" % i] > 0]
+            if not picked:
+                return Response("No field values in current view", status=400)
+            sel_params, sels, headers, aliases = [], [], [], []
+            for i, (label, expr, money) in enumerate(picked):
+                a = "f%d" % i
+                if money:
+                    sels.append('ROUND((%s) / ?, 2) %s' % (expr, a))
+                    sel_params.append(rate)
+                else:
+                    sels.append('%s %s' % (expr, a))
+                headers.append(label + (' (%s)' % cur if money else ''))
+                aliases.append(a)
+            sql = ('SELECT ' + ', '.join(sels) + ' ' + calc_base +
+                   ' ORDER BY %s %s, p."No." ASC' % (sort, dirn))
+            all_params = sel_params + list(params)
+
+            def gen_page():
+                try:
+                    buf = io.StringIO()
+                    w = csv.writer(buf)
+                    w.writerow(headers)
+                    yield "\ufeff" + buf.getvalue()
+                    buf.seek(0)
+                    buf.truncate(0)
+                    n = 0
+                    for r in c.execute(sql, all_params):
+                        w.writerow(["" if r[a] is None else r[a] for a in aliases])
+                        n += 1
+                        if n % 800 == 0:
+                            yield buf.getvalue()
+                            buf.seek(0)
+                            buf.truncate(0)
+                    yield buf.getvalue()
+                finally:
+                    c.close()
+            fname = "Procurement_View_%s_%s.csv" % (fy, cur)
+            return Response(gen_page(), mimetype="text/csv",
+                            headers={"Content-Disposition":
+                                     "attachment; filename*=UTF-8''%s" %
+                                     __import__("urllib.parse", fromlist=["quote"]).quote(fname)})
         base = 'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE ' + where
         sql = ('SELECT ' + _ROWS_SELECT + ' ' + base +
                ' ORDER BY %s %s, p."No." ASC' % (sort, dirn))
@@ -993,9 +1322,10 @@ def _cn_by_en(con, s):
 def _contract_where(args, con=None):
     """合同表是独立数据源，不吃 PRPO 的全局筛选（无品牌/区域/品类字段）"""
     parts, params = ["1=1"], []
-    if args.get("type"):
-        parts.append('"适用领域" = ?')
-        params.append(args["type"])
+    types = [x.strip() for x in (args.get("type") or "").split(",") if x.strip()]
+    if types:
+        parts.append('"适用领域" IN (%s)' % ",".join("?" * len(types)))
+        params.extend(types)
     if args.get("df"):
         parts.append('"开始日期" >= ?')
         params.append(args["df"])
@@ -1005,23 +1335,44 @@ def _contract_where(args, con=None):
     for key, col in (("q", '"合同名称CN"'), ("sup", '"供应商名称"')):
         s = (args.get(key) or "").strip()
         if s:
-            like = "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            cn_hits = _cn_by_en(con, s) if (key == "sup" and con is not None) else []
+            qop = (args.get(key + "op") or "contains").strip().lower()
+            eq = _like_esc(s)
+            like = "%" + eq + "%"
+            cn_hits = _cn_by_en(con, s) if (key == "sup" and con is not None and qop == "contains") else []
             if cn_hits:
                 parts.append('(' + col + ' LIKE ? ESCAPE "\\" OR ' + col + ' IN (' +
                              ",".join("?" * len(cn_hits)) + '))')
                 params.append(like)
                 params.extend(cn_hits)
+            elif qop == "notcontains":
+                parts.append('NOT (' + col + ' LIKE ? ESCAPE "\\")')
+                params.append(like)
+            elif qop == "begins":
+                parts.append(col + ' LIKE ? ESCAPE "\\"')
+                params.append(eq + "%")
+            elif qop == "ends":
+                parts.append(col + ' LIKE ? ESCAPE "\\"')
+                params.append("%" + eq)
+            elif qop == "eq":
+                parts.append(col + ' = ?')
+                params.append(s)
+            elif qop == "neq":
+                parts.append(col + ' <> ?')
+                params.append(s)
             else:
                 parts.append(col + ' LIKE ? ESCAPE "\\"')
                 params.append(like)
-    status = args.get("status")
-    if status == "expired":
-        parts.append('"剩余天数" < 0')
-    elif status == "expiring":
-        parts.append('"剩余天数" BETWEEN 0 AND 90')
-    elif status == "active":
-        parts.append('"剩余天数" > 90')
+    statuses = [x.strip() for x in (args.get("status") or "").split(",") if x.strip()]
+    s_conds = []
+    for status in statuses:
+        if status == "expired":
+            s_conds.append('"剩余天数" < 0')
+        elif status == "expiring":
+            s_conds.append('"剩余天数" BETWEEN 0 AND 90')
+        elif status == "active":
+            s_conds.append('"剩余天数" > 90')
+    if s_conds:
+        parts.append('(' + ' OR '.join(s_conds) + ')')
     return " AND ".join(parts), params
 
 
@@ -1151,15 +1502,16 @@ def contracts_csv():
 
 
 # -------------------------------------------------------------------- detail
-# Detail 页大表格：区域 / 城市 / 公司 / Category / Sub-Category / 业务子类别~3 / 业务类别 / ...
+# Detail 页大表格：区域 / 城市 / 公司 / 业务类别 / 业务子类别 / 保险类别 / 是否内部采购 / ...
 # 每列都可搜索（LIKE）、筛选（多选取值 / 数值区间）、排序；三级树 + 全集合计，不分页。
 DETAIL_TEXT = {
     "region": "Region", "city": "City", "company": "Company",
-    # 采购类目/子类目：沿用看板既有口径（子类目走 dim_agg 聚合值）
-    "category": "Category", "sub": "Sub-Category",
-    # 业务子类别/2/3 + 业务类别：来自 dim_fc_category（按 prpo单号 1:1 JOIN）
+    # 2026-12-16：Detail 表格去掉采购 Category / Sub-Category 两列；
+    # 业务类别在业务子类别前面，其后是保险类别 / 是否内部采购（来自 dim_fc_category，按 prpo单号 1:1 JOIN）
+    "deptcat": "Business Category",
     "cat1": "Business Sub-category", "cat2": "Insurance Category",
-    "cat3": "Internal Purchase", "deptcat": "Business Category",
+    "mtype": "Marketing Activity Type",
+    "cat3": "Internal Purchase",
     # 表头短名（显示名以 board.js 的 DT_COLS 为准，这里只作语义标注）
     "supplier": "Supplier", "method": "Method",
     # 豁免理由 / 单一来源理由 两列互斥（FY2627 同时非空 0 条），合并成一列
@@ -1171,18 +1523,17 @@ DETAIL_LONG = {"note"}
 DETAIL_SEARCH_ONLY = DETAIL_LONG | {"date"}
 DETAIL_EXPR = {
     "region": 'p."Region_cn"',
-    # 城市在 dash_po 上就是行级字段（26 个取值、0 空值，且公司→城市 1:1），
-    # 不用再 JOIN fct_company_location；城市是区域的下级、公司的上级（五级树）
-    "city": 'p."City_cn"',
-    "company": 'p."Company_cn"',
-    # 采购类目/子类目：与全站筛选口径一致，子类目显示聚合值
-    "category": 'p."Category"',
-    "sub": SUB_EXPR,
-    # 业务子类别/2/3 + 业务类别：dim_fc_category 按 prpo单号 1:1 JOIN（46321/46321 命中）
+    # 城市取公司映射表 CityCN，公司名取英文简称 CompanyAbbreviationEN（2026-12-24 定稿）；
+    # 城市是区域的下级、公司的上级（五级树），与全局筛选 / 月度下钻 / 导出同口径
+    "city": CMAP_CITY_EXPR,
+    "company": CMAP_COMPANY_EXPR,
+    # 业务类别 → 业务子类别 → 保险类别 → 是否内部采购：dim_fc_category 按 prpo单号 1:1 JOIN（46321/46321 命中）
+    "deptcat": 'fc."业务类别"',
     "cat1": 'fc."业务子类别"',
     "cat2": 'fc."保险类别"',
+    # 市场活动类型：紧跟保险类别，取值来自 dim_fc_category（目前为「厂家联合」）
+    "mtype": 'fc."市场活动类型"',
     "cat3": 'fc."是否内部采购"',
-    "deptcat": 'fc."业务类别"',
     "supplier": 'p."Supplier_cn"',
     "method": 'p."Procurement Method"',
     # 豁免单一来源的理由 与 单一来源采购理由 不会同时出现，合并一列：
@@ -1224,10 +1575,28 @@ def _detail_extra(args, skip=None):
         if key == skip:
             continue
         q = (args.get("q_" + key) or "").strip()
-        # 长文本列（说明）只支持全文搜索，不做取值勾选
-        if q and (key in DETAIL_TEXT or key in DETAIL_SEARCH_ONLY):
-            parts.append("%s LIKE ? ESCAPE '\\'" % expr)
-            params.append("%" + _like_esc(q) + "%")
+        # Excel 文本筛选：contains / notcontains / begins / ends / eq / neq
+        if q and key in DETAIL_EXPR:
+            qop = (args.get("qop_" + key) or "contains").strip().lower()
+            eq = _like_esc(q)
+            if qop == "notcontains":
+                parts.append("NOT (%s LIKE ? ESCAPE '\\')" % expr)
+                params.append("%" + eq + "%")
+            elif qop == "begins":
+                parts.append("%s LIKE ? ESCAPE '\\'" % expr)
+                params.append(eq + "%")
+            elif qop == "ends":
+                parts.append("%s LIKE ? ESCAPE '\\'" % expr)
+                params.append("%" + eq)
+            elif qop == "eq":
+                parts.append("%s = ?" % expr)
+                params.append(q)
+            elif qop == "neq":
+                parts.append("%s <> ?" % expr)
+                params.append(q)
+            else:
+                parts.append("%s LIKE ? ESCAPE '\\'" % expr)
+                params.append("%" + eq + "%")
         raw = args.get("f_" + key)
         if raw and key in DETAIL_TEXT:
             try:
@@ -1273,15 +1642,70 @@ def detail():
         where, params = _detail_scope(request.args, fy, ep, ev)
         base = DETAIL_BASE + where
 
-        tot = dict(c.execute(
-            'SELECT COUNT(*) n, SUM(%s) amount, SUM(%s) paid %s'
-            % (DETAIL_EXPR["amount"], DETAIL_EXPR["paid"], base), params).fetchone())
         sort = DETAIL_SORTS.get(request.args.get("sort"), 'p."Date"')
         dirn = "ASC" if request.args.get("dir") == "asc" else "DESC"
         # 默认按区域升序，让同一区域/公司的行聚在一起；其余排序在组内生效
-        sql = ('SELECT ' + DETAIL_SELECT + ' ' + base +
+        # oemp（是否厂家采购）只作为行附加字段，不进 DETAIL_TEXT（Detail 主表列不变），
+        # 供 Detail 页签名下的「By Supplier」表使用
+        sql = ('SELECT ' + DETAIL_SELECT + ', fc."是否厂家采购" oemp ' + base +
                ' ORDER BY %s %s, p."No." DESC' % (sort, dirn))
-        rows = [dict(r) for r in c.execute(sql, params)]
+        raw = [dict(r) for r in c.execute(sql, params)]
+
+        # 合计与三级小计直接从已取回的全量行在内存里算：
+        # 原先同样的 WHERE + 5 个 JOIN 要再扫 4 遍（合计/区域/城市/公司），
+        # 每次改日期范围/筛选都多花 1~2 秒；这里只查 1 次。
+        # 口径与 SQL 完全一致：SUM 忽略 NULL、金额再按币种换算并保留 2 位。
+        raw_sum = {"amount": 0.0, "paid": 0.0}
+        raw_n = 0
+        rmap, ymap, cmap = {}, {}, {}
+        for r in raw:
+            raw_n += 1
+            amt = r.get("amount")
+            paid = r.get("paid")
+            if amt is not None:
+                raw_sum["amount"] += amt
+            if paid is not None:
+                raw_sum["paid"] += paid
+            a0, p0 = amt or 0, paid or 0
+            rk = r.get("region") or ""
+            ck = r.get("city") or ""
+            kk = r.get("company") or ""
+            g = rmap.get(rk)
+            if g is None:
+                g = rmap[rk] = {"region": rk, "n": 0, "amount": 0, "paid": 0}
+            y = ymap.get((rk, ck))
+            if y is None:
+                y = ymap[(rk, ck)] = {"region": rk, "city": ck, "n": 0,
+                                      "amount": 0, "paid": 0}
+            h = cmap.get((rk, ck, kk))
+            if h is None:
+                h = cmap[(rk, ck, kk)] = {"region": rk, "city": ck,
+                                          "company": kk, "n": 0,
+                                          "amount": 0, "paid": 0}
+            for o in (g, y, h):
+                o["n"] += 1
+                o["amount"] += a0
+                o["paid"] += p0
+
+        def _conv_grp(lst):
+            for r in lst:
+                for k in ("amount", "paid"):
+                    r[k] = round(r[k] / rate, 2)
+            return lst
+
+        tot_n = raw_n
+        if raw_n:
+            sums = {k: round(raw_sum[k] / rate, 2) for k in ("amount", "paid")}
+        else:
+            sums = {"amount": None, "paid": None}
+        # 与原 SQL ORDER BY 对齐（城市 / 公司小计按 paid 降序，与旧接口输出顺序一致）
+        rt = _conv_grp(sorted(rmap.values(), key=lambda x: -x["amount"]))
+        yt = _conv_grp(sorted(ymap.values(),
+                              key=lambda x: (x["region"], -x["paid"])))
+        ct = _conv_grp(sorted(cmap.values(),
+                              key=lambda x: (x["region"], x["city"], -x["paid"])))
+
+        rows = raw
         for r in rows:
             for k in ("amount", "paid"):
                 r[k] = None if r[k] is None else round(r[k] / rate, 2)
@@ -1294,36 +1718,10 @@ def detail():
                 r["note"] = ""
             elif len(r["note"]) > 4000:
                 r["note"] = r["note"][:4000]
-        sums = {k: (None if tot.get(k) is None else round(tot[k] / rate, 2))
-                for k in ("amount", "paid")}
-        # 区域 / 公司分组行小计：按筛选全集算
-        rt = [dict(r) for r in c.execute(
-            'SELECT %s region, COUNT(*) n, SUM(%s) amount, SUM(%s) paid %s '
-            'GROUP BY 1 ORDER BY 3 DESC'
-            % (DETAIL_EXPR["region"], DETAIL_EXPR["amount"], DETAIL_EXPR["paid"], base), params)]
-        # 城市小计：Region → City → Company → Category 树的第二级
-        yt = [dict(r) for r in c.execute(
-            'SELECT %s region, %s city, COUNT(*) n, SUM(%s) amount, SUM(%s) paid %s '
-            'GROUP BY 1, 2 ORDER BY 1, 5 DESC'
-            % (DETAIL_EXPR["region"], DETAIL_EXPR["city"],
-               DETAIL_EXPR["amount"], DETAIL_EXPR["paid"], base), params)]
-        ct = [dict(r) for r in c.execute(
-            'SELECT %s region, %s city, %s company, COUNT(*) n, '
-            'SUM(%s) amount, SUM(%s) paid %s '
-            'GROUP BY 1, 2, 3 ORDER BY 1, 2, 6 DESC'
-            % (DETAIL_EXPR["region"], DETAIL_EXPR["city"], DETAIL_EXPR["company"],
-               DETAIL_EXPR["amount"], DETAIL_EXPR["paid"], base), params)]
+            if r.get("oemp") is None:
+                r["oemp"] = ""
         # 业务类别/业务类别为普通显示列，不再有第四级类目分组（Region→City→Company→明细）
-        for group in (rt, yt, ct):
-            for r in group:
-                r["region"] = r["region"] or ""
-                if "city" in r:
-                    r["city"] = r["city"] or ""
-                if "company" in r:
-                    r["company"] = r["company"] or ""
-                for k in ("amount", "paid"):
-                    r[k] = None if r[k] is None else round(r[k] / rate, 2)
-        return jsonify({"rows": rows, "total": int(tot["n"] or 0), "sums": sums,
+        return jsonify({"rows": rows, "total": int(tot_n or 0), "sums": sums,
                         "regionTotals": rt, "cityTotals": yt,
                         "companyTotals": ct,
                         "fy": fy, "cur": cur, "rate": rate,
@@ -1400,7 +1798,7 @@ def geo():
         where, params = _scope(request.args, fy)
         base = ('FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" '
                 'WHERE ' + where)
-        pwhere, pparams = (_scope(request.args, pfy) if pfy else (None, None))
+        pwhere, pparams = (_scope(request.args, pfy, ignore_args_fy=True) if pfy else (None, None))
 
         def sums(group, w, prm, with_loc=False):
             if not w:
@@ -1430,7 +1828,7 @@ def geo():
         # 其它全局筛选（区域 / 类别 / 支出类型…）照常生效。
         args_nc = MultiDict((k, v) for k, v in request.args.items(multi=True) if k != "company")
         where_nc, params_nc = _scope(args_nc, fy)
-        pwhere_nc, pparams_nc = (_scope(args_nc, pfy) if pfy else (None, None))
+        pwhere_nc, pparams_nc = (_scope(args_nc, pfy, ignore_args_fy=True) if pfy else (None, None))
         comps, cmeta = sums(('p."Company_cn" k', bubble_sql), where_nc, params_nc, True)
         pcomps, _ = sums(('p."Company_cn" k', bubble_sql), pwhere_nc, pparams_nc, True)
         # 表格自身点击类别时不能把其它行删掉（否则无法再点第二次取消）：
@@ -1438,7 +1836,7 @@ def geo():
         args_nocat = MultiDict((k, v) for k, v in request.args.items(multi=True)
                                if k != "category")
         where_ac, params_ac = _scope(args_nocat, fy)
-        pwhere_ac, pparams_ac = (_scope(args_nocat, pfy) if pfy else (None, None))
+        pwhere_ac, pparams_ac = (_scope(args_nocat, pfy, ignore_args_fy=True) if pfy else (None, None))
         cats_all, _ = sums(('COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') k', cat_sql), where_ac, params_ac)
         pcats_all, _ = sums(('COALESCE(NULLIF(TRIM(fc."业务类别"),\'\'),\'Unassigned\') k', cat_sql), pwhere_ac, pparams_ac)
 

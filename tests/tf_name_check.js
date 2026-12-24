@@ -1,7 +1,7 @@
 // 输出名称「自动派生」无头验证（跑在 5001 隔离库副本上，不碰真实库）
 const puppeteer = require("C:/Users/CONG ZHU/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core");
 const fs = require("fs");
-const OUT = "D:/code/采购数据库建设/tf_name_result.txt";
+const OUT = "D:/code/采购数据库建设/logs/tf_name_result.txt";
 const lines = [];
 const log = s => { lines.push(s); console.log(s); };
 const save = () => fs.writeFileSync(OUT, lines.join("\n"), "utf8");

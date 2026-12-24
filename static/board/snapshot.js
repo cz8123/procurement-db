@@ -24,11 +24,13 @@
   });
 
   var FILTER_KEYS = ['brand', 'category', 'sub', 'expense', 'level', 'region',
-                     'company', 'method', 'supplier', 'cat1', 'internal', 'oemp', 'closed'];
+                     'company', 'method', 'supplier', 'cat1', 'internal', 'oemp',
+                     'pa', 'closed', 'vehicle', 'mkt'];
 
   function readFilters(sp) {
-    /* 默认排除内部采购 / 厂家采购：不传参时与其它视图一样按「否」筛选 */
-    var o = { internal: ['否'], oemp: ['否'], closed: ['否'] };
+    /* 六枚三段式开关默认 exclude（不含命中项），与在线 /api/board/* 同口径 */
+    var o = { internal: ['exclude'], oemp: ['exclude'], pa: ['exclude'],
+              closed: ['exclude'], vehicle: ['exclude'], mkt: ['exclude'] };
     FILTER_KEYS.forEach(function (k) {
       var v = sp.getAll(k).filter(function (x) { return x !== '' && x != null; });
       if (v.length) o[k] = v;
@@ -41,10 +43,25 @@
     return o;
   }
   /* 全局 Category 筛选的口径是业务类别，离线行里对应 deptcat（不是采购类别 category） */
-  var FILTER_FIELD = { category: 'deptcat', exempt_reason: 'exc', single_reason: 'ssr',
-                       internal: 'cat3', oemp: 'oemp' };
+  var FILTER_FIELD = { category: 'deptcat', sub: 'cat1',
+                       exempt_reason: 'exc', single_reason: 'ssr' };
+  /* 六枚三段式开关：only=仅含 / exclude=不含（默认） / include=包含；兼容旧 是/否 */
+  var TRI_FIELD = { internal: 'cat3', oemp: 'oemp', pa: 'pa',
+                    closed: 'closed', vehicle: 'cat1', mkt: 'mtype' };
+  var TRI_HIT = { internal: '是', oemp: '是', pa: '是',
+                  closed: '是', vehicle: '整车', mkt: '厂家联合' };
+  function triPass(r, f, k) {
+    var m = f[k][0] || 'exclude';
+    if (m === 'include' || m === '是') return true;
+    var hit = (r[TRI_FIELD[k]] || '') === TRI_HIT[k];
+    return m === 'only' ? hit : !hit;
+  }
   function pass(r, f) {
     for (var k in f) {
+      if (f[k] && TRI_FIELD[k]) {
+        if (!triPass(r, f, k)) return false;
+        continue;
+      }
       var v = r[FILTER_FIELD[k] || k];
       if (f[k].indexOf(v) < 0) return false;
     }
@@ -52,6 +69,14 @@
   }
   function pick(fy, f) {
     return rows.filter(function (r) { return r.fy === fy && pass(r, f); });
+  }
+  /* 与在线 _scope 同口径：设了 dateFrom/dateTo 就以日期为准，不再叠加财年 */
+  function pickScope(sp, fy, f) {
+    var d1 = (sp.get('dateFrom') || '').trim(), d2 = (sp.get('dateTo') || '').trim();
+    if (!d1 && !d2) return pick(fy, f);
+    return rows.filter(function (r) {
+      return (!d1 || r.date >= d1) && (!d2 || r.date <= d2) && pass(r, f);
+    });
   }
   function prevOf(fy) {
     if (!fy || fy.length !== 6) return null;
@@ -97,13 +122,15 @@
     };
   }
 
-  function monthlyOf(list) {
+  function monthlyOf(list, level) {
+    var lvl = level === 'city' || level === 'company' ? level : 'region';
+    var field = lvl === 'city' ? 'city' : lvl === 'company' ? 'company' : 'region';
     var series = {}, total = new Array(12).fill(0);
     var frame = new Array(12).fill(0);
     list.forEach(function (r) {
       var fm = r.month;
       if (!fm || fm < 1 || fm > 12) return;
-      var k = r.region == null || r.region === '' ? 'Unassigned' : r.region;
+      var k = r[field] == null || r[field] === '' ? 'Unassigned' : r[field];
       if (!series[k]) series[k] = new Array(12).fill(0);
       var v = r.amount || 0;
       series[k][fm - 1] += v;
@@ -119,8 +146,9 @@
     return {
       labels: Array.from({ length: 12 }, function (_, i) { return monthLabel(i + 1); }),
       labelsLong: Array.from({ length: 12 }, function (_, i) { return MON_LONG[(i + 6) % 12]; }),
+      level: lvl,
       series: keys.map(function (k) {
-        var en = (S.regionEn || {})[k] || k;
+        var en = lvl === 'region' ? ((S.regionEn || {})[k] || k) : k;
         return { k: k, l: en, vals: series[k].map(function (v) { return r2(v); }) };
       }),
       total: tot,
@@ -138,7 +166,7 @@
       m[k].po_paid += (r.poPaid || 0);
       if (r.no != null) m[k].n++;
       if (r.supplier != null) sups[k][r.supplier] = 1;
-      var sk = r.sub == null || r.sub === '' ? 'Unassigned' : r.sub;
+      var sk = r.cat1 == null || r.cat1 === '' ? 'Unassigned' : r.cat1;
       var s = subs[k][sk] || (subs[k][sk] = { k: sk, v: 0, n: 0, po: 0 });
       s.v += (r.amount || 0); s.po += (r.poPaid || 0);
       if (r.no != null) s.n++;
@@ -270,35 +298,49 @@
       .slice(0, limit || 10);
   }
 
-  function topCatsOf(list, limit) {
+  /* sups（可选）= 只统计这些供应商的金额：热力图的列跟随所选供应商集合 */
+  function catKeyOf(r, dim) {
+    var k = dim === 'cat' ? r.deptcat : r.cat1;
+    return k == null || k === '' ? 'Unassigned' : k;
+  }
+  function topCatsOf(list, limit, sups, dim) {
     var m = {};
+    var only = sups && sups.length ? sups : null;
     list.forEach(function (r) {
-      var k = r.cat1 == null || r.cat1 === '' ? 'Unassigned' : r.cat1;
+      if (only) {
+        var s = r.supplier == null || r.supplier === '' ? 'Unassigned' : r.supplier;
+        if (only.indexOf(s) < 0) return;
+      }
+      var k = catKeyOf(r, dim);
       m[k] = (m[k] || 0) + (r.amount || 0);
     });
     return Object.keys(m).sort(function (a, b) { return m[b] - m[a] || (a < b ? -1 : 1); })
       .slice(0, limit || 10);
   }
 
-  function heatOf(list, top, cats) {
-    var cell = {};
+  function heatOf(list, top, cats, dim) {
+    dim = dim === 'sub' ? 'sub' : 'cat';
+    var cell = {}, colTot = {};
     list.forEach(function (r) {
       var s = r.supplier == null || r.supplier === '' ? 'Unassigned' : r.supplier;
-      var c = r.cat1 == null || r.cat1 === '' ? 'Unassigned' : r.cat1;
+      var c = catKeyOf(r, dim);
       if (top.indexOf(s) < 0 || cats.indexOf(c) < 0) return;
-      cell[s + '\u0001' + c] = (cell[s + '\u0001' + c] || 0) + (r.amount || 0);
+      var v = (cell[s + '\u0001' + c] || 0) + (r.amount || 0);
+      cell[s + '\u0001' + c] = v;
+      colTot[c] = (colTot[c] || 0) + (r.amount || 0);
     });
     var mx = 0;
     Object.keys(cell).forEach(function (k) { if (cell[k] > mx) mx = cell[k]; });
     return {
-      cols: cats,
+      cols: cats.map(function (ct) { return { k: ct, total: r2(colTot[ct] || 0) }; }),
       rows: top.map(function (nm) {
+        var vals = cats.map(function (ct) { return r2(cell[nm + '\u0001' + ct] || 0); });
         return {
-          k: nm,
-          vals: cats.map(function (ct) { return r2(cell[nm + '\u0001' + ct] || 0); })
+          k: nm, vals: vals,
+          total: r2(vals.reduce(function (a, b) { return a + b; }, 0))
         };
       }),
-      max: r2(mx)
+      n: top.length, dim: dim, max: r2(mx)
     };
   }
 
@@ -321,7 +363,7 @@
     var rate = rateOf(cur);
     var f = readFilters(sp);
 
-    var list = pick(fy, f);
+    var list = pickScope(sp, fy, f);
     var k0 = kpiOf(list);
     var kp = prevFy ? kpiOf(pick(prevFy, f)) : {};
     var daysList = list.filter(function (r) { return r.days != null; }).map(function (r) { return r.days; });
@@ -347,7 +389,7 @@
       };
     });
 
-    var monthly = monthlyOf(list);
+    var monthly = monthlyOf(list, sp.get('mLevel'));
     var prevLine = new Array(12).fill(0);
     if (prevFy) {
       pick(prevFy, f).forEach(function (r) {
@@ -361,8 +403,9 @@
     var donut = donutOf(list);
     var methodDonut = donutOf(list, 'method', 'Unassigned');
     var top = topOf(list, 10);
-    var cats = topCatsOf(list, 10);
-    var heat = heatOf(list, top.map(function (r) { return r.k; }), cats);
+    var cats = topCatsOf(list, 12, top.map(function (r) { return r.k; }), 'cat');
+    var heat = heatOf(list, top.map(function (r) { return r.k; }), cats, 'cat');
+    heat.n = 10;
     var rg = dateRange(list);
 
     return {
@@ -376,11 +419,26 @@
     };
   }
 
+  /* ---------- /api/board/heat（供应商数量可选，与在线接口同口径） ---------- */
+  function heatResp(sp) {
+    var fy = sp.get('fy') || S.options.latestFy;
+    var f = readFilters(sp);
+    var n = parseInt(sp.get('n') || '10', 10) || 10;
+    n = Math.min(Math.max(n, 3), 50);
+    var list = pickScope(sp, fy, f);
+    var top = topOf(list, n);
+    var dim = sp.get('dim') === 'sub' ? 'sub' : 'cat';
+    var cats = topCatsOf(list, dim === 'cat' ? 12 : 24, top.map(function (r) { return r.k; }), dim);
+    var heat = heatOf(list, top.map(function (r) { return r.k; }), cats, dim);
+    heat.n = n;
+    return heat;
+  }
+
   /* ---------- /api/board/top ---------- */
   function topResp(sp) {
     var fy = sp.get('fy') || S.options.latestFy;
     var f = readFilters(sp);
-    return { fy: fy, rows: topOf(pick(fy, f), 10), spec: {} };
+    return { fy: fy, rows: topOf(pickScope(sp, fy, f), 10), spec: {} };
   }
 
   /* ---------- /api/board/rows ---------- */
@@ -423,7 +481,7 @@
         var key = cn + '\u0001' + rg, g = m[key];
         if (!g) {
           g = m[key] = { company: cn, region: rg, n: 0, sup: {},
-                         amount: 0, poPaid: 0, dsum: 0, dn: 0 };
+                         amount: 0, poPaid: 0, dsum: 0, dn: 0, docs: [] };
           seqK.push(key);
         }
         g.n++;
@@ -431,6 +489,9 @@
         g.amount += r.amount || 0;
         g.poPaid += r.poPaid || 0;
         if (r.days != null) { g.dsum += r.days; g.dn++; }
+        /* 抽屉 Description 列：与在线 /api/board/rows 一致，逐单带说明（按日期倒序） */
+        g.docs.push({ no: r.no, date: r.date, note: (r.note || '').trim(),
+                      cat: r.deptcat || '', sub: r.cat1 || '' });
         totA += r.amount || 0;
         totP += r.poPaid || 0;
       });
@@ -440,7 +501,13 @@
           company: g.company, region: g.region, n: g.n,
           sup: Object.keys(g.sup).length,
           amount: r2(g.amount), poPaid: r2(g.poPaid),
-          days: g.dn ? Math.round((g.dsum / g.dn) * 10) / 10 : null
+          days: g.dn ? Math.round((g.dsum / g.dn) * 10) / 10 : null,
+          docs: g.docs.sort(function (a, b) {
+            var x = a.date || '', y = b.date || '';
+            if (x !== y) return x < y ? 1 : -1;
+            var p = a.no || '', q = b.no || '';
+            return p < q ? -1 : (p > q ? 1 : 0);
+          })
         };
       }).sort(function (a, b) {
         return (b.amount - a.amount) || (a.company < b.company ? -1 : 1);
@@ -485,21 +552,34 @@
     contract: 0, supplier: 1, cv: 2, pa: 4, usage: 5,
     start: 6, expiry: 7, remain: 8, type: 9
   };
+  function xlTextHit(rv, q, qop) {
+    return qop === 'notcontains' ? rv.indexOf(q) < 0
+      : qop === 'begins' ? rv.indexOf(q) === 0
+      : qop === 'ends' ? rv.slice(-q.length) === q
+      : qop === 'eq' ? rv === q
+      : qop === 'neq' ? rv !== q
+      : rv.indexOf(q) >= 0;
+  }
   function contractWhere(sp) {
-    var type = sp.get('type') || '';
+    var types = (sp.get('type') || '').split(',').filter(Boolean);
     var df = sp.get('df') || '', dt = sp.get('dt') || '';
     var q = (sp.get('q') || '').trim().toLowerCase();
     var sup = (sp.get('sup') || '').trim().toLowerCase();
-    var st = sp.get('status') || '';
+    var sts = (sp.get('status') || '').split(',').filter(Boolean);
     return C.filter(function (r) {
-      if (type && r[9] !== type) return false;
+      if (types.length && types.indexOf(r[9]) < 0) return false;
       if (df && (!r[6] || r[6] < df)) return false;
       if (dt && (!r[6] || r[6] > dt)) return false;
-      if (q && String(r[0] || '').toLowerCase().indexOf(q) < 0) return false;
-      if (sup && String(r[1] || '').toLowerCase().indexOf(sup) < 0) return false;
-      if (st === 'expired' && !(r[8] < 0)) return false;
-      if (st === 'expiring' && !(r[8] >= 0 && r[8] <= 90)) return false;
-      if (st === 'active' && !(r[8] > 90)) return false;
+      if (q && !xlTextHit(String(r[0] || '').toLowerCase(), q, sp.get('qop') || 'contains')) return false;
+      if (sup && !xlTextHit(String(r[1] || '').toLowerCase(), sup, sp.get('supop') || 'contains')) return false;
+      if (sts.length) {
+        var hit = sts.some(function (st) {
+          return (st === 'expired' && r[8] < 0) ||
+                 (st === 'expiring' && r[8] >= 0 && r[8] <= 90) ||
+                 (st === 'active' && r[8] > 90);
+        });
+        if (!hit) return false;
+      }
       return true;
     });
   }
@@ -575,6 +655,45 @@
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
+  /* ---------- Overview 导出：当前页面字段，且受当前筛选结果影响 ---------- */
+  var EXP_DIMS = [
+    ['no', 'No.'], ['date', 'Date'], ['month', 'Fiscal Month'],
+    ['company', 'Company'], ['region', 'Region'], ['city', 'City'],
+    ['brand', 'Brand'],
+    ['deptcat', 'Business Category'], ['cat1', 'Business Sub-category'],
+    ['cat2', 'Insurance Category'], ['mtype', 'Marketing Activity Type'],
+    ['tri_internal', 'Internal'], ['tri_oemp', 'Principal'], ['tri_closed', 'Closed'],
+    ['tri_pa', 'PA Appointed'], ['tri_vehicle', 'Vehicle'], ['tri_mkt', 'PA Marketing'],
+    ['supplier', 'Supplier'], ['expense', 'Expense Type'],
+    ['method', 'Procurement Method'],
+    ['exr', 'Exemption Reason'], ['ssrr', 'Single Source Reason'],
+    ['amount', 'PRPO Amount', 1], ['poPaid', 'PO Paid', 1],
+    ['days', 'Days'], ['budget', 'Budget Type'],
+    ['level', 'Supplier Category'], ['note', 'Note']
+  ];
+  var EXP_LABELS = {};
+  EXP_DIMS.forEach(function (d) { EXP_LABELS[d[0]] = d[1]; });
+  function expVal(r, k) {
+    if (k === 'exr') return r.method === 'SS-Exempt' ? (r.reason || '') : '';
+    if (k === 'ssrr') return r.method === 'SS-Non Exempt' ? (r.reason || '') : '';
+    if (k === 'tri_internal') return r.cat3 === '是' ? 'Yes' : 'No';
+    if (k === 'tri_oemp') return r.oemp === '是' ? 'Yes' : 'No';
+    if (k === 'tri_closed') return r.closed === '是' ? 'Yes' : 'No';
+    if (k === 'tri_pa') return r.pa === '是' ? 'Yes' : 'No';
+    if (k === 'tri_vehicle') return r.cat1 === '整车' ? 'Yes' : 'No';
+    if (k === 'tri_mkt') return r.mtype === '厂家联合' ? 'Yes' : 'No';
+    return r[k] == null || r[k] === -1 ? '' : r[k];
+  }
+  function exportDimKeys(list) {
+    return EXP_DIMS.filter(function (d) {
+      var k = d[0];
+      for (var i = 0; i < list.length; i++) {
+        var v = expVal(list[i], k);
+        if (v != null && String(v).trim() !== '') return true;
+      }
+      return false;
+    }).map(function (d) { return d[0]; });
+  }
   function rowsCsv(sp) {
     var fy = sp.get('fy') || S.options.latestFy;
     var cur = (sp.get('cur') || 'RMB').toUpperCase() === 'RM' ? 'RM' : 'RMB';
@@ -589,6 +708,26 @@
       if (x === y) return 0;
       return (x < y ? -1 : 1) * dir;
     });
+    var rawFields = (sp.get('fields') || '').trim();
+    if (rawFields) {
+      var keys = rawFields === 'auto' ? exportDimKeys(list)
+        : rawFields.split(',').filter(function (k) { return EXP_LABELS[k]; });
+      var map = {};
+      EXP_DIMS.forEach(function (d) { map[d[0]] = d; });
+      var head = keys.map(function (k) {
+        return EXP_LABELS[k] + (map[k][2] ? ' (' + cur + ')' : '');
+      });
+      var bodyF = list.map(function (r) {
+        return keys.map(function (k) {
+          var v = expVal(r, k);
+          if (v === '' || map[k][2]) {
+            return v === '' ? '' : Math.round((v / rate) * 100) / 100;
+          }
+          return v;
+        });
+      });
+      return { text: toCsv(head, bodyF), name: 'Procurement_View_' + fy + '_' + cur + '.csv' };
+    }
     var body = list.map(function (r) {
       return [r.no, r.date, r.company, r.region, r.brand, r.dept, r.category,
         r.expense, r.method, r.supplier,
@@ -643,12 +782,16 @@
      与在线接口同口径：财年 + 全局筛选 + 每列搜索/取值/区间，三级树全量行 + 全集合计。
      离线已内嵌 46k 行（ROW_COLS 里有 region/city/company/category/sub/cat1/cat2/cat3/
      deptcat/supplier/method/amount/poPaid），所以这里只是本地复算，不需要额外数据。 */
-  var DETAIL_KEYS = ['region', 'city', 'company', 'category', 'sub', 'cat1', 'cat2', 'cat3',
-                     'deptcat', 'supplier', 'method', 'reason', 'note', 'date'];
+  var DETAIL_KEYS = ['region', 'city', 'company', 'deptcat', 'cat1', 'cat2', 'cat3',
+                     'mtype', 'supplier', 'method', 'reason', 'note', 'date'];
 
   function detailPass(r, sp, fy, f, skip) {
-    if (r.fy !== fy) return false;
+    if (fy && r.fy !== fy) return false;
     for (var k in f) {
+      if (f[k] && TRI_FIELD[k]) {
+        if (!triPass(r, f, k)) return false;
+        continue;
+      }
       var field = FILTER_FIELD[k] || k;
       if (f[k].indexOf(r[field]) < 0) return false;
     }
@@ -656,7 +799,17 @@
       var key = DETAIL_KEYS[i];
       if (key === skip) continue;
       var q = (sp.get('q_' + key) || '').toLowerCase();
-      if (q && String(r[key] == null ? '' : r[key]).toLowerCase().indexOf(q) < 0) return false;
+      if (q) {
+        var rv = String(r[key] == null ? '' : r[key]).toLowerCase();
+        var qop = sp.get('qop_' + key) || 'contains';
+        var hit = qop === 'notcontains' ? rv.indexOf(q) < 0
+          : qop === 'begins' ? rv.indexOf(q) === 0
+          : qop === 'ends' ? rv.slice(-q.length) === q
+          : qop === 'eq' ? rv === q
+          : qop === 'neq' ? rv !== q
+          : rv.indexOf(q) >= 0;
+        if (!hit) return false;
+      }
       var raw = sp.get('f_' + key);
       if (raw) {
         var arr = null;
@@ -675,14 +828,16 @@
   }
 
   function detailResp(sp) {
-    var fy = sp.get('fy') || S.options.latestFy;
+    /* 与在线接口同口径：给了 dateFrom/dateTo 就以日期为准，不再叠加财年 */
+    var d1 = (sp.get('dateFrom') || '').trim(), d2 = (sp.get('dateTo') || '').trim();
+    var dateOn = !!(d1 || d2);
+    var fy = dateOn ? null : (sp.get('fy') || S.options.latestFy);
     var f = readFilters(sp);
     var cur = (sp.get('cur') || 'RMB').toUpperCase();
     var rate = cur === 'RM' ? 1.5 : 1;
     var list = rows.filter(function (r) { return detailPass(r, sp, fy, f, null); });
     /* 日期范围切片器：ISO 字符串闭区间比较即可 */
-    var d1 = (sp.get('dateFrom') || '').trim(), d2 = (sp.get('dateTo') || '').trim();
-    if (d1 || d2) {
+    if (dateOn) {
       list = list.filter(function (r) {
         return (!d1 || r.date >= d1) && (!d2 || r.date <= d2);
       });
@@ -690,9 +845,8 @@
     var sa = 0, sp_ = 0;
     list.forEach(function (r) { sa += r.amount || 0; sp_ += r.poPaid || 0; });
     var field = { region: 'region', company: 'company', city: 'city',
-                  category: 'category', sub: 'sub',
-                  cat1: 'cat1', cat2: 'cat2', cat3: 'cat3', deptcat: 'deptcat',
-                  supplier: 'supplier', method: 'method', note: 'note',
+                  deptcat: 'deptcat', cat1: 'cat1', cat2: 'cat2', cat3: 'cat3',
+                  mtype: 'mtype', supplier: 'supplier', method: 'method', note: 'note',
                   date: 'date', amount: 'amount', paid: 'poPaid' };
     var sk = field[sp.get('sort') || 'amount'] || 'date';
     var dir = sp.get('dir') === 'asc' ? 1 : -1;
@@ -705,8 +859,8 @@
     var out = list.map(function (r) {
       return {
         region: r.region || '', city: r.city || '', company: r.company || '',
-        category: r.category || '', sub: r.sub || '',
-        cat1: r.cat1 || '', cat2: r.cat2 || '', cat3: r.cat3 || '', deptcat: r.deptcat || '',
+        deptcat: r.deptcat || '', cat1: r.cat1 || '', cat2: r.cat2 || '', cat3: r.cat3 || '',
+        mtype: r.mtype || '', oemp: r.oemp || '',
         supplier: r.supplier || '', method: r.method || '',
         note: r.note || '', date: r.date || '',
         amount: r2((r.amount || 0) / rate), paid: r2((r.poPaid || 0) / rate)
@@ -763,12 +917,15 @@
   function detailValuesResp(sp) {
     var col = sp.get('col');
     if (DETAIL_KEYS.indexOf(col) < 0 || col === 'date') return [];   // 日期列没有取值列表
-    var fy = sp.get('fy') || S.options.latestFy;
+    var d1 = (sp.get('dateFrom') || '').trim(), d2 = (sp.get('dateTo') || '').trim();
+    var fy = (d1 || d2) ? null : (sp.get('fy') || S.options.latestFy);
     var f = readFilters(sp);
     var q = (sp.get('q') || '').toLowerCase();
     var cnt = {};
     rows.forEach(function (r) {
       if (!detailPass(r, sp, fy, f, col)) return;
+      if (d1 && r.date < d1) return;
+      if (d2 && r.date > d2) return;
       var v = r[col] == null ? '' : String(r[col]);
       if (q && v.toLowerCase().indexOf(q) < 0) return;
       cnt[v] = (cnt[v] || 0) + 1;
@@ -845,6 +1002,71 @@
              companies: companies, bubbles: bubbles };
   }
 
+  /* ---------- /api/board/matrix（横向双色系大表，与在线同口径） ---------- */
+  function enOf(k) {
+    var s = String(k == null ? '' : k), out = s, i = s.indexOf('-');
+    if (i > 1 && i < s.length - 2) {
+      var head = s.slice(0, i).trim(), tail = s.slice(i + 1).trim();
+      var zhH = /[\u4e00-\u9fa5]/.test(head), enH = /[A-Za-z]/.test(head);
+      var zhT = /[\u4e00-\u9fa5]/.test(tail), enT = /[A-Za-z]/.test(tail);
+      if (zhH && enT && !zhT) out = tail;
+      else if (enH && zhT && !zhH) out = head;
+    }
+    return (S.enFix && S.enFix[out]) || out;
+  }
+  function supOf(r) {
+    return r.supplier == null || r.supplier === '' ? 'Unassigned' : r.supplier;
+  }
+  function sumObj(o) {
+    var s = 0; for (var k in o) s += o[k]; return s;
+  }
+  function matrixResp(sp) {
+    var fys = sp.getAll('fy').filter(function (x) { return x; });
+    if (!fys.length) fys = [S.options.latestFy];
+    var f = readFilters(sp);
+    var n = parseInt(sp.get('n') || '10', 10) || 10;
+    n = Math.min(Math.max(n, 3), 50);
+    var list = rows.filter(function (r) { return fys.indexOf(r.fy) >= 0 && pass(r, f); });
+    var supTot = {}, mx = 0;
+    list.forEach(function (r) {
+      var s = supOf(r);
+      supTot[s] = (supTot[s] || 0) + (r.amount || 0);
+    });
+    var cols = Object.keys(supTot).sort(function (a, b) {
+      return supTot[b] - supTot[a] || (a < b ? -1 : 1);
+    }).slice(0, n).map(function (k) {
+      return { k: k, en: enOf(k), total: r2(supTot[k]) };
+    });
+    var names = cols.map(function (c) { return c.k; });
+    var out = { cols: cols, rows: [], n: n, max: 0 };
+    if (!names.length) return out;
+    var catOk = sp.getAll('cat').filter(Boolean), subOk = sp.getAll('sub').filter(Boolean);
+    var rmap = {}, cell = {};
+    list.forEach(function (r) {
+      var s = supOf(r);
+      if (names.indexOf(s) < 0) return;
+      var cat = r.deptcat == null || r.deptcat === '' ? 'Unassigned' : r.deptcat;
+      var sub = r.cat1 == null || r.cat1 === '' ? 'Unassigned' : r.cat1;
+      if (catOk.length && catOk.indexOf(cat) < 0) return;
+      if (subOk.length && subOk.indexOf(sub) < 0) return;
+      var key = cat + '\u0001' + sub;
+      if (!rmap[key]) rmap[key] = { cat: cat, k: sub, cell: {} };
+      rmap[key].cell[s] = (rmap[key].cell[s] || 0) + (r.amount || 0);
+      cell[s + '\u0001' + sub] = rmap[key].cell[s];
+      if (cell[s + '\u0001' + sub] > mx) mx = cell[s + '\u0001' + sub];
+    });
+    var rowdefs = Object.keys(rmap).map(function (k) { return rmap[k]; })
+      .sort(function (a, b) { return sumObj(b.cell) - sumObj(a.cell) || (a.k < b.k ? -1 : 1); })
+      .slice(0, 60);
+    out.rows = rowdefs.map(function (r) {
+      return { cat: r.cat, k: r.k,
+               vals: names.map(function (nm) { return r2(r.cell[nm] || 0); }),
+               total: r2(sumObj(r.cell)) };
+    });
+    out.max = r2(mx);
+    return out;
+  }
+
   /* ---------- fetch 垫片 ---------- */
   var _fetch = window.fetch ? window.fetch.bind(window) : null;
   var PREFIX = '/api/board/';
@@ -861,6 +1083,8 @@
     if (path === 'options') out = S.options;
     else if (path === 'data') out = dataResp(sp);
     else if (path === 'top') out = topResp(sp);
+    else if (path === 'heat') out = heatResp(sp);
+    else if (path === 'matrix') out = matrixResp(sp);
     else if (path === 'rows') out = rowsResp(sp);
     else if (path === 'contracts') out = contractsResp(sp);
     else if (path === 'detail') out = detailResp(sp);

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方案 E · Corporate Spend 偏差账本</title>
+<style>
+:root{
+  --canvas:#F4F5F7; --card:#FFFFFF; --line:#E1E5EC; --line-2:#EDF0F4;
+  --ink:#1B2430; --ink-2:#3C4858; --muted:#6B7688;
+  --blue:#0F6CBD; --blue-2:#2E7DD1; --blue-soft:#DCEEFB;
+  --red:#C4314B; --red-soft:#F9E2E7; --amber:#C56A18; --amber-soft:#FCEBD8;
+  --radius:8px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font:13px/1.45 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.e-head{height:60px;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:20px;padding:0 22px;position:sticky;top:0;z-index:20}
+.e-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;letter-spacing:.2px;white-space:nowrap}
+.e-mark{width:26px;height:26px;border-radius:5px;background:var(--blue);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:800;letter-spacing:.5px}
+.e-title{font-size:14px;font-weight:600;color:var(--ink)}
+.e-sub{font-size:11.5px;color:var(--muted);margin-left:-12px}
+.e-head-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.e-drop{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:12px;white-space:nowrap}
+.e-drop span{color:var(--muted)}
+.e-drop b{font-weight:600}
+.e-drop::after{content:"▾";color:var(--muted);font-size:10px;margin-left:4px}
+.e-cta{background:var(--blue);color:#fff;border:1px solid var(--blue);border-radius:6px;padding:7px 14px;font-size:12px;font-weight:600}
+.e-ghost{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 12px;font-size:12px;color:var(--ink-2)}
+.e-wrap{display:grid;grid-template-columns:226px minmax(0,1fr);gap:14px;padding:14px 18px 24px;align-items:start}
+.e-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.e-ct{font-size:12.5px;font-weight:650;color:var(--ink);margin-bottom:2px}
+.e-cs{font-size:11px;color:var(--muted);margin-bottom:12px}
+.e-rank{display:flex;flex-direction:column;gap:7px}
+.e-rk{display:grid;grid-template-columns:1fr auto;gap:2px 6px;align-items:center;font-size:11.5px}
+.e-rk-name{color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.e-rk-val{font-variant-numeric:tabular-nums;color:var(--ink-2);font-weight:600}
+.e-rk-bar{grid-column:1/-1;height:7px;background:var(--line-2);border-radius:2px;overflow:hidden;display:flex;justify-content:center}
+.e-rk-bar i{display:block;height:100%;border-radius:2px}
+.e-rk-bar.pos i{background:var(--blue-2);margin-left:auto}
+.e-rk-bar.neg i{background:#E88C54;margin-right:auto}
+.e-rank-legend{display:flex;justify-content:space-between;margin-top:14px;padding-top:10px;border-top:1px solid var(--line-2);font-size:10.5px;color:var(--muted)}
+.e-main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.e-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.e-kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;min-height:112px;display:flex;flex-direction:column;justify-content:space-between}
+.e-kpi-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.e-kpi-lbl{font-size:11.5px;color:var(--ink-2)}
+.e-kpi-ref{font-size:10.5px;color:var(--muted)}
+.e-kpi-val{font-size:25px;font-weight:650;letter-spacing:-.4px;font-variant-numeric:tabular-nums;line-height:1.2}
+.e-kpi-val.good{color:var(--blue)}
+.e-kpi-val.bad{color:var(--red)}
+.e-kpi-foot{font-size:10.5px;color:var(--muted);border-top:1px solid var(--line-2);padding-top:7px;display:flex;justify-content:space-between}
+.e-kpi-foot b{color:var(--ink-2);font-weight:600;font-variant-numeric:tabular-nums}
+.e-bar{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.e-slicer{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;flex:1 1 auto;min-width:0}
+.e-slicer-title{font-size:11px;color:var(--muted);margin-bottom:7px}
+.e-btnrow{display:flex;gap:5px;flex-wrap:wrap}
+.e-sbtn{border:1px solid var(--line);background:var(--card);color:var(--ink-2);border-radius:5px;padding:5px 10px;font-size:11.5px;white-space:nowrap}
+.e-sbtn:hover{border-color:var(--blue)}
+.e-sbtn.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.e-tri{display:flex;gap:3px;background:#F1F3F6;border:1px solid var(--line);border-radius:6px;padding:2px}
+.e-tri button{border:0;background:transparent;color:var(--muted);border-radius:4px;padding:4px 7px;font-size:10.5px}
+.e-tri button.on{background:var(--blue);color:#fff;font-weight:600}
+.e-tri button.on.inc{background:#1D7A5F}
+.e-tri-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.e-tri-item{min-width:0}
+.e-tri-item>label{display:block;font-size:10.5px;color:var(--ink-2);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.e-matrix-card{padding:0;overflow:hidden}
+.e-mhead{display:flex;align-items:center;justify-content:space-between;padding:13px 16px 10px}
+.e-mhead h3{margin:0;font-size:13px;font-weight:650}
+.e-mhead span{font-size:11px;color:var(--muted)}
+.e-scroll{overflow:auto;max-height:780px}
+table.e-mat{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:11.5px}
+table.e-mat th{position:sticky;top:0;background:#FAFBFC;z-index:2;border-bottom:1px solid var(--line);border-right:1px solid var(--line-2);padding:7px 6px;text-align:right;font-weight:600;color:var(--muted);font-size:11px;white-space:nowrap}
+table.e-mat th:first-child{text-align:left;padding-left:16px;width:170px}
+table.e-mat th:last-child{background:#F2F5F9;color:var(--ink);border-right:0}
+table.e-mat td{border-bottom:1px solid var(--line-2);border-right:1px solid #F2F4F7;padding:6px 6px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink-2)}
+table.e-mat td:first-child{text-align:left;padding-left:16px;font-weight:600;color:var(--ink);background:#fff;position:sticky;left:0;z-index:1}
+table.e-mat td:last-child{background:#F8FAFC;font-weight:700;color:var(--ink);border-right:0}
+table.e-mat tr.sum td{background:#EEF3F9!important;color:var(--ink);font-weight:700;border-top:1px solid #CBD7E6}
+table.e-mat td.hot{cursor:default}
+.e-tip{position:fixed;z-index:60;background:#1B2430;color:#fff;padding:7px 11px;border-radius:5px;font-size:11.5px;box-shadow:0 6px 18px rgba(20,30,45,.25);pointer-events:none;display:none;max-width:340px}
+.e-note{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:8px;padding:0 2px}
+.e-note i{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--blue-soft);border:1px solid #B7D9F2}
+.e-note i.r{background:var(--red-soft);border-color:#EBBCC6}
+.e-ledger{margin-top:2px}
+.e-ledger table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px}
+.e-ledger th{background:#FAFBFC;border-bottom:1px solid var(--line);padding:7px 6px;text-align:left;color:var(--muted);font-weight:600;white-space:nowrap}
+.e-ledger td{border-bottom:1px solid var(--line-2);padding:6px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.e-ledger td.num{text-align:right;font-variant-numeric:tabular-nums}
+.e-footnote{font-size:11px;color:var(--muted);padding:0 20px 18px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+@media(max-width:1180px){.e-wrap{grid-template-columns:1fr}.e-tri-grid{grid-template-columns:repeat(3,1fr)}.e-kpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:680px){.e-head{gap:10px;padding:0 12px;height:auto;min-height:56px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}.e-sub{display:none}.e-kpis{grid-template-columns:1fr}.e-tri-grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<header class="e-head">
+  <div class="e-brand"><span class="e-mark">SIME</span><span>Procurement</span></div>
+  <div class="e-title">Corporate Spend</div>
+  <div class="e-sub">Plan variance analysis</div>
+  <div class="e-head-right">
+    <div class="e-drop"><span>Select Sort Region</span><b>Europe</b></div>
+    <div class="e-drop"><span>Fiscal Year</span><b>FY2627</b></div>
+    <button class="e-ghost" id="toggleLedger">Company 账本</button>
+    <button class="e-cta">Export view</button>
+  </div>
+</header>
+
+<div class="e-wrap">
+  <aside class="e-card">
+    <div class="e-ct">Var to Plan by Company</div>
+    <div class="e-cs">金额偏差 · 蓝色有利 / 橙色超支</div>
+    <div class="e-rank" id="rankList"></div>
+    <div class="e-rank-legend"><span>-¥50M</span><span>0</span><span>¥50M</span></div>
+  </aside>
+
+  <main class="e-main">
+    <section class="e-kpis">
+      <div class="e-kpi">
+        <div class="e-kpi-top"><span class="e-kpi-lbl">Var to Plan %</span><span class="e-kpi-ref">Var to Plan</span></div>
+        <div class="e-kpi-val bad" id="k1">6.78%</div>
+        <div class="e-kpi-foot"><span>Var to Plan ¥12,759,008</span><b>Plan ¥188,220,000</b></div>
+      </div>
+      <div class="e-kpi">
+        <div class="e-kpi-top"><span class="e-kpi-lbl">PRPO Amount</span><span class="e-kpi-ref">Committed</span></div>
+        <div class="e-kpi-val" id="k2">¥206.2M</div>
+        <div class="e-kpi-foot"><span>6,188 单</span><b>1,041 供应商</b></div>
+      </div>
+      <div class="e-kpi">
+        <div class="e-kpi-top"><span class="e-kpi-lbl">PO Paid</span><span class="e-kpi-ref">Actual paid</span></div>
+        <div class="e-kpi-val good" id="k3">¥84.6M</div>
+        <div class="e-kpi-foot"><span>PO 关联实付</span><b>52 门店</b></div>
+      </div>
+      <div class="e-kpi">
+        <div class="e-kpi-top"><span class="e-kpi-lbl">Frame Execution</span><span class="e-kpi-ref">Ongoing only</span></div>
+        <div class="e-kpi-val" id="k4">37.45%</div>
+        <div class="e-kpi-foot"><span>PA ¥239.4M</span><b>CV ¥639.3M</b></div>
+      </div>
+    </section>
+
+    <section class="e-bar">
+      <div class="e-slicer" style="flex:1 1 100%">
+        <div class="e-slicer-title">口径开关 · 每段独立作用，默认 Exclude</div>
+        <div class="e-tri-grid" id="triGrid"></div>
+      </div>
+    </section>
+
+    <section class="e-bar">
+      <div class="e-slicer" style="flex:0 0 auto">
+        <div class="e-slicer-title">Breakdown by</div>
+        <div class="e-btnrow" id="breakRow"></div>
+      </div>
+      <div class="e-slicer" style="flex:0 0 auto">
+        <div class="e-slicer-title">View</div>
+        <div class="e-btnrow">
+          <button class="e-sbtn on">Var to Plan</button>
+          <button class="e-sbtn">PRPO Amount</button>
+          <button class="e-sbtn">PO Paid</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="e-card e-matrix-card">
+      <div class="e-mhead">
+        <div><h3>Trends details</h3><span>Country / Region × 月份 · 条件格式标记异常偏差</span></div>
+        <span class="e-note"><i></i>有利　<i class="r"></i>超支　悬停查看单句解读</span>
+      </div>
+      <div class="e-scroll"><table class="e-mat" id="mat"></table></div>
+    </section>
+
+    <section class="e-card e-ledger" id="ledgerBox" style="display:none">
+      <div class="e-mhead"><div><h3>Company Details</h3><span>14 列账本 · 金额列逐级汇总</span></div><span>FY2627 · 默认按提交日期降序</span></div>
+      <div class="e-scroll">
+        <table>
+          <colgroup><col style="width:7%"><col style="width:6%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:7%"><col style="width:8%"><col style="width:13%"><col style="width:6%"><col style="width:7%"><col style="width:8%"><col style="width:5%"><col style="width:7%"><col style="width:7%"></colgroup>
+          <thead><tr><th>Region</th><th>City</th><th>Company</th><th>Business Category</th><th>Business Sub-category</th><th>Insurance Category</th><th>Marketing Activity Type</th><th>Supplier</th><th>Method</th><th>Reason</th><th>Note</th><th>Date</th><th>PRPO Amount</th><th>PO Paid</th></tr></thead>
+          <tbody id="ledgerBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="e-footnote"><span>示意数据 · 口径沿用生产看板：PRPO 来自 fct_prpo，PO Paid 关联 PO 总支付总额（Cancelled 不计）</span><span>SIME Procurement · Executive Ledger Refresh</span></div>
+<div class="e-tip" id="tip"></div>
+
+<script>
+var RANK=[["Germany",923801,1],["United Kingdom",853192,1],["Spain",601152,1],["Switzerland",218072,1],["Belgium",590169,1],["Portugal",595371,1],["Austria",46623,1],["Denmark",56345,1],["Poland",18795,1],["Sweden",52522,1],["Czech Republic",23006,1],["Finland",52334,1],["Hungary",47149,1],["Slovenia",497,1],["Norway",14311,1],["Romania",12883,1],["Slovakia",92,-1],["Croatia",932,-1],["Bulgaria",531,-1],["Netherlands",15279,-1],["Ireland",375145,-1],["France",361241,-1]];
+function fmt(v){return (v<0?"-":"")+"¥"+Math.abs(v).toLocaleString("en-US",{maximumFractionDigits:0});}
+document.getElementById("rankList").innerHTML=RANK.slice(0,11).concat([["Ireland",375145,-1],["France",361241,-1]]).map(function(r){
+  var w=Math.max(6,Math.min(100,Math.round(Math.abs(r[1])/923801*100)));
+  return '<div class="e-rk"><span class="e-rk-name">'+r[0]+'</span><span class="e-rk-val">'+fmt(r[1])+'</span><div class="e-rk-bar '+(r[2]>0?"pos":"neg")+'"><i style="width:'+w+'%"></i></div></div>';
+}).join("");
+
+var SW=[["Internal","是否内部采购 = 是"],["Principal","是否厂家采购 = 是"],["Closed","dim_company_map.Closed"],["PA Appointed","厂家指定供应商 = 是"],["Vehicle","业务子类别 · 整车"],["PA Marketing","市场活动类型 = 厂家联合"]];
+var triState={};
+document.getElementById("triGrid").innerHTML=SW.map(function(s){
+  return '<div class="e-tri-item"><label title="'+s[1]+'">'+s[0]+'</label><div class="e-tri">'+["Only","Exclude","Include"].map(function(m,i){
+    return '<button data-sw="'+s[0]+'" data-m="'+m+'" class="'+(i===1?"on":"")+'">'+m+'</button>';
+  }).join("")+'</div></div>';
+}).join("");
+document.getElementById("triGrid").addEventListener("click",function(e){
+  var b=e.target.closest("button[data-sw]");if(!b)return;
+  var box=b.parentNode;box.querySelectorAll("button").forEach(function(x){x.classList.remove("on","inc")});
+  b.classList.add("on");if(b.dataset.m==="Include")b.classList.add("inc");
+  var n=Object.values(triState).filter(function(v){return v==="include"}).length;
+  document.getElementById("k2").textContent="¥"+(206.2+n*7.2).toFixed(1)+"M";
+});
+["# / Country","Var to Plan %","Business Area","Country / Region","Sales Region","IT Area","IT Sub Area"].forEach(function(t,i){
+  var b=document.createElement("button");b.className="e-sbtn"+(i===3?" on":"");b.textContent=t;
+  document.getElementById("breakRow").appendChild(b);
+});
+document.getElementById("breakRow").addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;this.querySelectorAll("button").forEach(function(x){x.classList.remove("on")});b.classList.add("on")});
+
+var MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+var ROWS=["Austria","Belgium","Croatia","Czech Republic","Denmark","Finland","France","Germany","Hungary","Ireland","Italy","Netherlands","Norway","Poland","Portugal","Romania","Slovakia","Slovenia","Spain","Sweden","Switzerland","United Kingdom"];
+function cellVal(r,c){return Math.round(Math.sin((r+2)*1.7+(c+1)*0.83)*38000+Math.cos(r*0.6-c*0.9)*16000);}
+function shade(v){
+  var a=Math.min(0.55,Math.abs(v)/62000*0.55);
+  return v>=0?"rgba(46,125,209,"+a.toFixed(2)+")":"rgba(196,49,75,"+a.toFixed(2)+")";
+}
+function buildMat(){
+  var h="<colgroup><col><col span='12'><col></colgroup><thead><tr><th>Country / Region</th>"+MONTHS.map(function(m){return "<th>"+m+"</th>"}).join("")+"<th>Total</th></tr></thead><tbody>";
+  ROWS.forEach(function(name,r){
+    var tot=0,cells="";
+    for(var c=0;c<12;c++){var v=cellVal(r,c);tot+=v;cells+='<td class="hot" style="background:'+shade(v)+'" data-t="For '+name+' in '+MONTHS[c]+' the Var to Plan is '+fmt(v)+'">'+fmt(v)+'</td>';}
+    h+='<tr>'+(r===7?'<td style="background:#EEF5FC;color:#0F6CBD">'+name+'</td>':'<td>'+name+'</td>')+cells+'<td>'+fmt(tot)+'</td></tr>';
+  });
+  var sums=[];for(var c=0;c<12;c++){var s=0;for(var r=0;r<ROWS.length;r++)s+=cellVal(r,c);sums.push(s);}
+  h+='<tr class="sum"><td>Total</td>'+sums.map(function(s){return '<td>'+fmt(s)+'</td>'}).join("")+'<td>'+fmt(sums.reduce(function(a,b){return a+b},0))+'</td></tr></tbody>';
+  document.getElementById("mat").innerHTML=h;
+}
+buildMat();
+var tip=document.getElementById("tip");
+document.getElementById("mat").addEventListener("mousemove",function(e){var td=e.target.closest("td[data-t]");if(!td){tip.style.display="none";return;}tip.textContent=td.dataset.t;tip.style.display="block";tip.style.left=Math.min(window.innerWidth-360,e.clientX+14)+"px";tip.style.top=(e.clientY+14)+"px";});
+document.getElementById("mat").addEventListener("mouseleave",function(){tip.style.display="none"});
+
+var LEDGER=[["South","Shenzhen","深圳启悦","销售","整车采购","","","深圳宝创","Direct","新车交付","PR2026-00812","2026-11-28","¥1,280,000","¥980,000"],["East","Shanghai","上海森那美","售后","维修保养","","","上海锦天","Frame","常规保养","PR2026-00809","2026-11-26","¥86,400","¥72,100"],["South","Guangzhou","广州富悦","行政","车辆加油","","","中石化","Direct","自有车辆油卡","PR2026-00805","2026-11-24","¥32,600","¥32,600"],["North","Beijing","北京启悦","市场","市场活动","","厂家联合","区域广告","Frame","区域联合活动","PR2026-00801","2026-11-21","¥385,613.57","¥210,000"]];
+document.getElementById("ledgerBody").innerHTML=LEDGER.map(function(r){return "<tr>"+r.map(function(v,i){return '<td'+(i>=12?' class="num"':'')+'>'+v+'</td>'}).join("")+"</tr>"}).join("");
+document.getElementById("toggleLedger").addEventListener("click",function(){var b=document.getElementById("ledgerBox");b.style.display=b.style.display==="none"?"block":"none";this.textContent=b.style.display==="none"?"Company 账本":"收起账本";});
+</script>
+</body>
+</html>

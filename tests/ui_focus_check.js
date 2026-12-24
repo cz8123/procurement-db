@@ -98,8 +98,8 @@ async function waitFor(pg, fn, timeout, label) {
       };
     });
     console.log('    ' + JSON.stringify(hd));
-    chk('协议表表头明显加深 (亮度 < 0.72)', hd.fcLum < 0.72, hd.fcLum);
-    chk('类别表表头同色系', hd.cd === hd.fc, [hd.cd, hd.fc]);
+    chk('协议表表头与 Company 统一为 Fluent 浅灰底', hd.fc === 'rgb(244, 245, 247)', hd.fc);
+    chk('类别表表头与协议表同色系', hd.cd === hd.fc, [hd.cd, hd.fc]);
     chk('表头深字对比度 ≥ 4.5', hd.contrast >= 4.5, hd.contrast);
 
     console.log('=== 3. 切换时按钮/图表不动 ===');
@@ -142,48 +142,51 @@ async function waitFor(pg, fn, timeout, label) {
     chk('柱位/柱宽不变', JSON.stringify(xw(a.bars)) === JSON.stringify(xw(b.bars)), [xw(a.bars), xw(b.bars)]);
     chk('卡片总高不变', a.card[3] === b.card[3], [a.card[3], b.card[3]]);
 
-    console.log('=== 4a. 已选条件排在切片器下方，且恒定占一行（点图不位移） ===');
+    console.log('=== 4a. 已选条件收在右侧抽屉，侧栏与图表恒定不位移 ===');
     const pos = () => page.evaluate(() => {
       const t = s => Math.round(document.querySelector(s).getBoundingClientRect().top);
       const fb = document.querySelector('.fbar').getBoundingClientRect();
       const chips = document.getElementById('chips');
-      const cr = chips.getBoundingClientRect();
       return {
-        inBar: !!chips.closest('.fbar'),
-        chipsDisplay: getComputedStyle(chips).display,
-        chipsTop: Math.round(cr.top), chipsH: Math.round(cr.height),
-        chipsW: Math.round(cr.width),
-        rowBottom: Math.round(Math.max.apply(null, [...document.querySelectorAll('.fdrop')]
-          .map(e => e.getBoundingClientRect().bottom))),
-        barW: Math.round(fb.width),
+        inShadow: !!chips.closest('.side-shadow'),
+        chipsInline: chips.offsetParent !== null,
+        chipsN: document.querySelectorAll('#chips .chip').length,
+        activeCnt: document.getElementById('activeCnt').textContent.trim(),
         fbarH: Math.round(fb.height),
+        fbarNoScroll: document.getElementById('sideFbar').scrollHeight <=
+          document.getElementById('sideFbar').clientHeight + 1,
         stickyH: Math.round(document.querySelector('.sticky-head').getBoundingClientRect().height),
         monthly: t('#chMonthly'), donut: t('#chDonut'), heat: t('#chHeat')
       };
     });
     const p0 = await pos();
-    chk('chips 在筛选条内', p0.inBar === true);
-    chk('无筛选时 chips 行仍占位（恒定预留一行）',
-      p0.chipsDisplay === 'flex' && p0.chipsH >= 18, [p0.chipsDisplay, p0.chipsH]);
-    chk('chips 行在切片器下方', p0.chipsTop >= p0.rowBottom, [p0.rowBottom, p0.chipsTop]);
+    chk('chips 收纳在侧栏镜像宿主，不在侧栏内联占位', p0.inShadow && !p0.chipsInline && p0.activeCnt === '0');
 
     await page.evaluate(() => document.querySelector('#donutLegend .li').click());
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length > 0, 8000, 'chip');
     await sleep(700);
     const p1 = await pos();
     console.log('    ' + JSON.stringify(p0) + ' -> ' + JSON.stringify(p1));
-    chk('选出条件后筛选条高度不变', p0.fbarH === p1.fbarH, [p0.fbarH, p1.fbarH]);
+    chk('选出条件后侧栏无滚动、高度不变', p0.fbarH === p1.fbarH && p1.fbarNoScroll, [p0.fbarH, p1.fbarH]);
     chk('固定区高度不变', p0.stickyH === p1.stickyH, [p0.stickyH, p1.stickyH]);
     chk('各图表 top 不变（点图时页面不动）',
       p0.monthly === p1.monthly && p0.donut === p1.donut && p0.heat === p1.heat, [p0, p1]);
-    chk('chips 与切片器行同一位置（不另起一行）', p1.chipsTop === p0.chipsTop, [p0.chipsTop, p1.chipsTop]);
-    chk('chips 通栏（宽度≈筛选条内宽）', Math.abs(p1.chipsW - (p1.barW - 24)) <= 4,
-      [p1.chipsW, p1.barW]);
+    chk('Active filters 计数同步变化', p1.activeCnt !== p0.activeCnt, [p0.activeCnt, p1.activeCnt]);
+    await page.click('#activeBtn');
+    await waitFor(page, () => !!document.querySelector('#slicerPopBody #chips .chip'), 6000, 'active drawer');
+    const d1 = await page.evaluate(() => {
+      const c = document.querySelector('#slicerPopBody #chips');
+      return { w: Math.round(c.getBoundingClientRect().width),
+               drawerW: Math.round(document.getElementById('slicerPopBody').clientWidth) };
+    });
+    chk('已选条件在右侧抽屉通栏显示', d1.w > 200 && d1.w <= d1.drawerW, d1);
+    await page.keyboard.press('Escape');
     await page.evaluate(() => document.querySelector('#chips .chip button').click());
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, 'chip off');
     await sleep(600);
     const p2 = await pos();
-    chk('移除 chip 后高度仍不变', p2.fbarH === p0.fbarH, [p0.fbarH, p2.fbarH]);
+    chk('移除 chip 后高度与计数复原', p2.fbarH === p0.fbarH && p2.activeCnt === p0.activeCnt,
+      [p0.fbarH, p2.fbarH, p2.activeCnt]);
 
     console.log('=== 4. 视觉对象「返回」 ===');
     /* 本节验证 filter 模式（点扇区后本图只剩当前项）：先把突出显示关掉，

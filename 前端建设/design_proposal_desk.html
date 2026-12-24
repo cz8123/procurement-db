@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>采购看板 · 设计方案 D「Split Desk」</title>
+<style>
+:root{
+  --concrete:#E6E9EC; --paper:#FFFFFF; --ink:#161C22; --muted:#596672; --dim:#8B97A2;
+  --line:#161C22; --rule:#C9D0D6; --rule-soft:#E1E6EA;
+  --cobalt:#2449E0; --cobalt-tint:#E8EDFF; --warn:#E5B12B; --warn-tint:#FDF5DF;
+  --bar:#EDF0F3; --hover:#F2F6FF; --group:#E9EEF8; --group2:#F3F6FA;
+  --font:"Segoe UI","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--concrete);color:var(--ink);font-family:var(--font);font-size:12px;line-height:1.4}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--cobalt);outline-offset:1px}
+.num{font-variant-numeric:tabular-nums;text-align:right}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:#AEB8C2}
+::-webkit-scrollbar-track{background:var(--bar)}
+
+/* 顶条：48px 硬边 */
+.top{height:48px;background:var(--paper);border-bottom:1.5px solid var(--line);display:flex;align-items:center;padding:0 14px;gap:16px}
+.brand{display:flex;align-items:center;gap:9px;padding-right:16px;border-right:1px solid var(--rule);height:100%;flex:none}
+.brand-mark{background:var(--ink);color:#fff;font-weight:700;font-size:10px;letter-spacing:.6px;padding:6px 7px}
+.brand b{font-size:13px;font-weight:700;display:block;line-height:1.15}
+.brand span{font-size:10px;color:var(--muted)}
+.top-title{font-size:13px;font-weight:650;letter-spacing:.1px;flex:none}
+.top-title em{font-style:normal;font-weight:400;color:var(--muted);margin-left:8px;font-size:11px}
+.top-sp{flex:1}
+.top-ctl{display:flex;align-items:center;gap:8px;flex:none}
+.top-ctl select,.top-ctl input{height:26px;border:1px solid var(--line);background:var(--paper);padding:0 7px;font-size:11px}
+.btn-b{height:26px;border:1px solid var(--line);background:var(--paper);padding:0 10px;font-size:11px;font-weight:600}
+.btn-b:hover{background:var(--bar)}
+.btn-p{height:26px;border:1px solid var(--cobalt);background:var(--cobalt);color:#fff;padding:0 13px;font-size:11px;font-weight:700}
+.btn-p:hover{background:#1A39BA}
+
+/* 三窗格硬边布局 */
+.desk{display:grid;grid-template-columns:246px minmax(0,1fr) 306px;height:calc(100vh - 48px)}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--paper);border-right:1.5px solid var(--line)}
+.pane:last-child{border-right:0}
+.pane-h{height:30px;background:var(--bar);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 10px;flex:none}
+.pane-h h2{font-size:11px;font-weight:700;margin:0;display:flex;align-items:center;gap:7px;letter-spacing:.1px}
+.pane-h h2 i{font-style:normal;background:var(--ink);color:#fff;font-size:9px;padding:1px 4px;font-weight:700}
+.pane-h .acts{display:flex;gap:6px;align-items:center}
+.pane-h .acts button{height:20px;border:1px solid var(--rule);background:var(--paper);padding:0 6px;font-size:10px;color:var(--muted)}
+.pane-h .acts button:hover{border-color:var(--ink);color:var(--ink)}
+.pane-b{flex:1;overflow:auto;min-height:0}
+
+/* 左窗格：筛选器 */
+.sec{border-bottom:1px solid var(--rule);padding:11px 12px}
+.sec-t{font-size:10px;font-weight:700;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+.sec-t span{font-weight:400;color:var(--dim)}
+.fld{margin-bottom:7px}
+.fld label{display:block;font-size:10px;color:var(--muted);margin-bottom:3px}
+.fld select{width:100%;height:25px;border:1px solid var(--rule);background:var(--paper);padding:0 6px;font-size:11px}
+.fld select.has{border-color:var(--cobalt);background:var(--cobalt-tint);color:var(--cobalt);font-weight:600}
+.selrow{display:flex;align-items:center;justify-content:space-between;height:25px;border:1px solid var(--rule);padding:0 7px;margin-bottom:5px;font-size:11px;background:var(--paper)}
+.selrow:hover{border-color:var(--ink)}
+.selrow b{font-weight:600}
+.selrow em{font-style:normal;font-size:10px;color:var(--dim)}
+.selrow.has{background:var(--cobalt-tint);border-color:#9FB0F2}
+.selrow.has em{color:var(--cobalt);font-weight:600}
+/* 三段开关：方格硬按钮 */
+.tri{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;gap:4px}
+.tri-n{font-size:11px;color:var(--ink);white-space:nowrap;flex:1;overflow:hidden;text-overflow:ellipsis}
+.tri-g{display:flex;border:1px solid var(--line);flex:none}
+.tri-g button{border:0;border-right:1px solid var(--line);background:var(--paper);padding:3px 5px;font-size:10px;color:var(--muted)}
+.tri-g button:last-child{border-right:0}
+.tri-g button.on[data-mode="only"]{background:var(--cobalt);color:#fff;font-weight:700}
+.tri-g button.on[data-mode="exclude"]{background:var(--ink);color:#fff;font-weight:700}
+.tri-g button.on[data-mode="include"]{background:var(--warn-tint);color:#7A5800;font-weight:700}
+.chip{display:inline-flex;border:1px solid var(--rule);background:var(--bar);padding:2px 6px;margin:0 4px 4px 0;font-size:10px;align-items:center;gap:4px}
+.chip b{color:var(--cobalt)}
+.chip button{border:0;background:none;color:var(--dim);padding:0;font-size:11px}
+.pane-foot{border-top:1px solid var(--line);padding:9px 12px;display:flex;gap:7px;flex:none;background:var(--bar)}
+
+/* 中窗格：脉冲带 + 汇总条 + 账本 */
+.pulse{border-bottom:1px solid var(--line);padding:8px 12px 6px;flex:none;background:var(--paper)}
+.pulse-h{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);margin-bottom:5px}
+.pulse-h b{color:var(--ink)}
+.pulse-bars{display:grid;grid-template-columns:repeat(12,1fr);gap:5px;align-items:end;height:56px}
+.pb{height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:2px;cursor:pointer}
+.pb i{display:block;background:#B8C6E8;border:1px solid #8BA3DE}
+.pb i.fw{background:#DCE4F4;border-color:#B5C5E4}
+.pb.on i{background:var(--cobalt);border-color:var(--ink)}
+.pb span{font-size:9px;color:var(--dim);text-align:center}
+.pb.on span{color:var(--cobalt);font-weight:700}
+.sumrow{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1.5px solid var(--line);flex:none;background:var(--paper)}
+.sum{border-right:1px solid var(--rule);padding:8px 12px}
+.sum:last-child{border-right:0}
+.sum span{display:block;font-size:10px;color:var(--muted)}
+.sum b{display:block;font-size:20px;font-weight:700;letter-spacing:-.5px;margin-top:2px;font-variant-numeric:tabular-nums}
+.sum:first-child b{color:var(--cobalt)}
+.sum em{font-style:normal;font-size:10px;color:var(--dim);margin-left:5px;font-weight:400}
+.ledger-wrap{flex:1;overflow:auto;min-height:0}
+table.ledger{width:100%;min-width:1080px;border-collapse:collapse;table-layout:fixed}
+table.ledger th{
+  background:var(--bar);border-bottom:1.5px solid var(--line);border-right:1px solid var(--rule);
+  padding:6px 7px;font-size:10px;font-weight:700;text-align:left;position:sticky;top:0;z-index:2;line-height:1.2
+}
+table.ledger th.num{text-align:right}
+table.ledger td{padding:5px 7px;border-bottom:1px solid var(--rule-soft);border-right:1px solid #F0F2F4;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table.ledger td.num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+table.ledger tbody tr:hover td{background:var(--hover)}
+table.ledger tr.lv1 td{background:var(--group);font-weight:700;color:var(--ink);border-bottom:1px solid #C4D0E8}
+table.ledger tr.lv1 td:first-child{box-shadow:inset 3px 0 0 var(--cobalt)}
+table.ledger tr.lv2 td{background:var(--group2);font-weight:600}
+table.ledger tr.lv2 td:first-child{box-shadow:inset 3px 0 0 #8AA3DC}
+table.ledger tr.total td{background:var(--ink);color:#fff;font-weight:700;border-bottom:0;border-right:1px solid #38424C}
+table.ledger tr.total td.num{color:var(--warn)}
+/* 金额两列冻结在右侧：横向滚动时始终可见 */
+.ledger-wrap th:nth-last-child(-n+2),.ledger-wrap td:nth-last-child(-n+2){position:sticky;z-index:3;box-shadow:-1px 0 0 var(--rule)}
+.ledger-wrap th:nth-last-child(-n+2){z-index:4;background:var(--bar)}
+.ledger-wrap td:nth-last-child(-n+2){background:var(--paper)}
+.ledger-wrap tr.lv1 td:nth-last-child(-n+2){background:var(--group)}
+.ledger-wrap tr.lv2 td:nth-last-child(-n+2){background:var(--group2)}
+.ledger-wrap tr:hover td:nth-last-child(-n+2){background:var(--hover)}
+.ledger-wrap tr.total td:nth-last-child(-n+2){background:var(--ink)}
+.ledger-wrap th:nth-last-child(2),.ledger-wrap td:nth-last-child(2){right:97px}
+.ledger-wrap th:nth-last-child(1),.ledger-wrap td:nth-last-child(1){right:0}
+.tw{display:inline-block;width:12px;text-align:center;color:var(--cobalt);font-weight:700;margin-right:3px}
+.ftr{height:28px;border-top:1px solid var(--line);background:var(--bar);display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:10px;color:var(--muted);flex:none}
+
+/* 右窗格：洞察栈，页签切换 */
+.vtabs{display:flex;border-bottom:1px solid var(--line);background:var(--bar);flex:none}
+.vtabs button{flex:1;border:0;border-right:1px solid var(--rule);background:transparent;padding:7px 2px;font-size:10.5px;color:var(--muted)}
+.vtabs button:last-child{border-right:0}
+.vtabs button.on{background:var(--paper);color:var(--cobalt);font-weight:700;box-shadow:inset 0 -2px 0 var(--cobalt)}
+.vpage{display:none;padding:12px}
+.vpage.on{display:block}
+.vblock{border:1px solid var(--rule);margin-bottom:11px}
+.vblock-h{padding:6px 9px;background:var(--bar);border-bottom:1px solid var(--rule);font-size:10.5px;font-weight:700;display:flex;justify-content:space-between;align-items:center}
+.vblock-h span{font-weight:400;color:var(--dim);font-size:10px}
+.vblock-b{padding:9px}
+.vlist-row{display:flex;align-items:center;gap:7px;font-size:10.5px;margin-bottom:7px}
+.vlist-row:last-child{margin-bottom:0}
+.vlist-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vlist-row .tr{width:64px;height:6px;background:var(--bar);border:1px solid var(--rule);flex:none}
+.vlist-row .tr i{display:block;height:100%;background:var(--cobalt)}
+.vlist-row b{width:56px;font-variant-numeric:tabular-nums;text-align:right}
+.vlist-row.hi b{color:var(--cobalt)}
+.alert{border:1px solid var(--ink);border-left:4px solid var(--warn);background:var(--warn-tint);padding:8px 9px;font-size:10.5px;margin-bottom:11px;line-height:1.55}
+.alert b{display:block;margin-bottom:3px}
+svg.chart{display:block;width:100%;height:auto}
+.kv{display:flex;justify-content:space-between;border-bottom:1px solid var(--rule-soft);padding:5px 0;font-size:10.5px}
+.kv:last-child{border-bottom:0}
+.kv b{font-variant-numeric:tabular-nums}
+
+.note-toggle{position:fixed;right:14px;bottom:12px;background:var(--ink);color:#fff;border:0;padding:6px 11px;font-size:11px;z-index:40}
+.note-float{display:none;position:fixed;right:14px;bottom:48px;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);padding:12px 14px;font-size:11px;max-width:430px;line-height:1.65;z-index:40;box-shadow:4px 4px 0 var(--ink)}
+.note-float b{color:var(--cobalt)}
+.note-float button{border:0;background:none;color:var(--dim);float:right;font-size:13px}
+@media (max-width:1280px){.desk{grid-template-columns:230px minmax(0,1fr) 286px}}
+@media (max-width:1040px){.desk{grid-template-columns:220px minmax(0,1fr)}.pane:last-child{display:none}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><div class="brand-mark">SIME</div><div><b>Procurement</b><span>采购审计工作台 · 方案 D</span></div></div>
+  <div class="top-title">Split Desk <em>筛选、账本、洞察同屏联动 · 无需切页</em></div>
+  <div class="top-sp"></div>
+  <div class="top-ctl">
+    <select><option>FY2627</option><option>FY2526</option></select>
+    <select><option>RMB</option><option>RM</option></select>
+    <button class="btn-b">口径说明</button>
+    <button class="btn-b">重建底表</button>
+    <button class="btn-p">Export View</button>
+  </div>
+</header>
+
+<div class="desk">
+  <!-- 窗格 1：筛选 -->
+  <section class="pane">
+    <div class="pane-h"><h2><i>01</i>筛选与控制</h2><div class="acts"><button>全部重置</button></div></div>
+    <div class="pane-b">
+      <div class="sec">
+        <div class="sec-t">范围 <span>作用于全部窗格</span></div>
+        <div class="fld"><label>财年</label><select><option>FY2627</option><option>FY2526</option></select></div>
+        <div class="fld"><label>日期区间</label><select><option>2026-07-01 ~ 2027-06-30</option></select></div>
+      </div>
+      <div class="sec">
+        <div class="sec-t">切片器 <span>多选</span></div>
+        <div class="selrow"><b>Region</b><em>全部</em></div>
+        <div class="selrow has"><b>Company</b><em>3 家</em></div>
+        <div class="selrow"><b>Business Category</b><em>全部</em></div>
+        <div class="selrow"><b>Supplier</b><em>全部</em></div>
+        <div class="selrow"><b>Method</b><em>全部</em></div>
+      </div>
+      <div class="sec">
+        <div class="sec-t">口径开关 <span>仅含 / 不含 / 包含</span></div>
+        <div id="triList">
+          <div class="tri"><span class="tri-n">Internal</span><div class="tri-g"><button data-mode="only">仅含</button><button data-mode="exclude" class="on">不含</button><button data-mode="include">包含</button></div></div>
+          <div class="tri"><span class="tri-n">Principal</span><div class="tri-g"><button data-mode="only">仅含</button><button data-mode="exclude" class="on">不含</button><button data-mode="include">包含</button></div></div>
+          <div class="tri"><span class="tri-n">Closed</span><div class="tri-g"><button data-mode="only">仅含</button><button data-mode="exclude" class="on">不含</button><button data-mode="include">包含</button></div></div>
+          <div class="tri"><span class="tri-n">PA Appointed</span><div class="tri-g"><button data-mode="only">仅含</button><button data-mode="exclude" class="on">不含</button><button data-mode="include">包含</button></div></div>
+          <div class="tri"><span class="tri-n">Vehicle</span><div class="tri-g"><button data-mode="only">仅含</button><button data-mode="exclude" class="on">不含</button><button data-mode="include">包含</button></div></div>
+          <div class="tri"><span class="tri-n">PA Marketing</span><div class="tri-g"><button data-mode="only">仅含</button><button data-mode="exclude" class="on">不含</button><button data-mode="include">包含</button></div></div>
+        </div>
+      </div>
+      <div class="sec" style="border-bottom:0">
+        <div class="sec-t">生效条件 <span>2 项</span></div>
+        <span class="chip"><b>Company</b> 深圳启悦 等 3 家 <button>×</button></span>
+        <span class="chip"><b>Closed</b> 不含 <button>×</button></span>
+      </div>
+    </div>
+    <div class="pane-foot"><button class="btn-b" style="flex:1">重置</button><button class="btn-p" style="flex:1.3">导出当前视图</button></div>
+  </section>
+
+  <!-- 窗格 2：脉冲带 + 汇总 + 账本 -->
+  <section class="pane">
+    <div class="pane-h"><h2><i>02</i>采购账本 · Company <span style="font-weight:400;color:var(--muted)">区域 → 城市 → 公司 → 业务类别 → 业务子类别 → 明细</span></h2>
+      <div class="acts"><button id="expBtn">展开到业务类别</button><button>全部收起</button><button>列筛选</button></div></div>
+
+    <div class="pulse">
+      <div class="pulse-h"><span><b>12 个月支出脉冲</b> · 点击某月加入筛选 · 深蓝＝常规 / 浅蓝＝框架</span><span>FY2627 · RMB</span></div>
+      <div class="pulse-bars" id="pulseBars"></div>
+    </div>
+
+    <div class="sumrow">
+      <div class="sum"><span>采购总额</span><b>¥206,242,092<em>+4.2%</em></b></div>
+      <div class="sum"><span>PO 实付</span><b>¥84.6M<em>41.0%</em></b></div>
+      <div class="sum"><span>单据 / 供应商</span><b>6,188<em>/ 1,041 家</em></b></div>
+      <div class="sum"><span>覆盖门店 / 周期</span><b>52<em>店 · 中位 12 天</em></b></div>
+    </div>
+
+    <div class="ledger-wrap">
+      <table class="ledger">
+        <colgroup>
+          <col style="width:5%"><col style="width:5.5%"><col style="width:8%">
+          <col style="width:7.5%"><col style="width:7.5%"><col style="width:6.5%"><col style="width:7.5%">
+          <col style="width:10%"><col style="width:5.5%"><col style="width:6%"><col style="width:6%">
+          <col style="width:6.5%"><col style="width:9.5%"><col style="width:9%">
+        </colgroup>
+        <thead><tr>
+          <th>Region</th><th>City</th><th>Company</th><th>Business Category</th><th>Business Sub-category</th>
+          <th>Insurance Category</th><th>Marketing Activity Type</th><th>Supplier</th><th>Method</th>
+          <th>Reason</th><th>Note</th><th>Date</th><th class="num">PRPO Amount</th><th class="num">PO Paid</th>
+        </tr></thead>
+        <tbody id="ledgerBody">
+          <tr class="lv1"><td><span class="tw">−</span>华南</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>区域合计 · 3 城市 8 公司</td><td></td><td class="num">¥98,412,660</td><td class="num">¥40,218,330</td></tr>
+          <tr class="lv2"><td></td><td><span class="tw">−</span>深圳</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>城市合计 · 4 公司</td><td></td><td class="num">¥64,220,180</td><td class="num">¥26,104,900</td></tr>
+          <tr><td></td><td></td><td><span class="tw">+</span>深圳启悦汽车</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>公司合计 · 1,204 单</td><td></td><td class="num">¥22,408,310</td><td class="num">¥9,118,440</td></tr>
+          <tr><td></td><td></td><td><span class="tw">+</span>深圳富悦汽车</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>公司合计 · 988 单</td><td></td><td class="num">¥18,204,770</td><td class="num">¥7,604,120</td></tr>
+          <tr class="lv3"><td></td><td></td><td></td><td><span class="tw">−</span>售后维修</td><td></td><td></td><td></td><td></td><td></td><td></td><td>2,916 单</td><td></td><td class="num">¥45,210,600</td><td class="num">¥22,906,410</td></tr>
+          <tr class="lv3"><td></td><td></td><td></td><td></td><td><span class="tw">+</span>常规保养</td><td></td><td></td><td></td><td></td><td></td><td>1,024 单</td><td></td><td class="num">¥16,880,420</td><td class="num">¥8,112,900</td></tr>
+          <tr><td></td><td></td><td>深圳启悦汽车</td><td>售后维修</td><td>常规保养</td><td>商业险</td><td>—</td><td>深圳市宝创汽车配件</td><td>比价</td><td>月度保养备件</td><td>2026-11 月度保养备件集中采购</td><td>2026-11-18</td><td class="num">¥128,400.00</td><td class="num">¥112,600.00</td></tr>
+          <tr><td></td><td></td><td>深圳启悦汽车</td><td>市场费用</td><td>展厅物料</td><td>—</td><td>厂家联合</td><td>广州冲击力广告</td><td>框架协议</td><td>展厅布置</td><td>厂家联合市场活动物料制作</td><td>2026-11-16</td><td class="num">¥38,613.57</td><td class="num">¥38,613.57</td></tr>
+          <tr class="lv1"><td><span class="tw">−</span>华东</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>区域合计 · 4 城市 12 公司</td><td></td><td class="num">¥68,104,220</td><td class="num">¥27,442,180</td></tr>
+          <tr class="lv2"><td></td><td><span class="tw">−</span>上海</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>城市合计 · 5 公司</td><td></td><td class="num">¥41,220,600</td><td class="num">¥16,884,110</td></tr>
+          <tr class="lv1"><td><span class="tw">−</span>华北</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>区域合计 · 3 城市 7 公司</td><td></td><td class="num">¥39,725,212</td><td class="num">¥16,941,600</td></tr>
+          <tr><td></td><td></td><td>北京启悦汽车</td><td>整车采购</td><td>新车采购</td><td>—</td><td>—</td><td>北京中升汽车销售</td><td>招标</td><td>新车采购</td><td>Q3 新车集中采购</td><td>2026-11-12</td><td class="num">¥1,280,000.00</td><td class="num">¥1,280,000.00</td></tr>
+          <tr class="total"><td>总计</td><td></td><td>52 门店</td><td></td><td></td><td></td><td></td><td>1,041 供应商</td><td></td><td></td><td>6,188 单</td><td></td><td class="num">¥206,242,092</td><td class="num">¥84,602,110</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="ftr"><span>点击行展开下一级 · 列头漏斗可筛选 · 金额两列冻结在右侧 · 点击金额下钻单据</span><span>当前 6,188 行 · 14 列 · 口径 6 项「不含」</span></div>
+  </section>
+
+  <!-- 窗格 3：洞察栈 -->
+  <section class="pane">
+    <div class="pane-h"><h2><i>03</i>联动洞察</h2><div class="acts"><span style="font-size:10px;color:var(--muted)">随窗格 01 实时更新</span></div></div>
+    <div class="vtabs" id="vtabs">
+      <button class="on" data-v="trend">走势</button>
+      <button data-v="struct">结构</button>
+      <button data-v="sup">供应商</button>
+      <button data-v="frame">框架</button>
+    </div>
+    <div class="pane-b">
+      <div class="vpage on" id="v-trend">
+        <div class="alert"><b>需要留意 · 2 项</b>框架协议超 100% 执行 20 份；已过期 70 份仍未关闭。点击右侧「框架」查看。</div>
+        <div class="vblock"><div class="vblock-h">月度采购走势 <span>常规 / 框架 / 累计</span></div><div class="vblock-b">
+          <svg class="chart" viewBox="0 0 300 140">
+            <g stroke="#E1E6EA"><line x1="28" y1="20" x2="290" y2="20"/><line x1="28" y1="60" x2="290" y2="60"/><line x1="28" y1="100" x2="290" y2="100"/></g>
+            <g fill="#8B97A2" font-size="8" text-anchor="end"><text x="24" y="23">30M</text><text x="24" y="63">15M</text><text x="24" y="103">0</text></g>
+            <path d="M36 56 L60 48 L84 36 L108 46 L132 28 L156 40 L180 24 L204 34 L228 20 L252 32 L276 26 L290 38 L290 100 L36 100 Z" fill="#DCE5FA" stroke="#2449E0" stroke-width="1.2"/>
+            <path d="M36 86 L60 80 L84 74 L108 82 L132 70 L156 78 L180 66 L204 74 L228 62 L252 70 L276 60 L290 68" fill="none" stroke="#8BA3DC" stroke-width="1" stroke-dasharray="3 2"/>
+            <line x1="28" y1="100" x2="290" y2="100" stroke="#161C22"/>
+            <g fill="#596672" font-size="8" text-anchor="middle"><text x="48" y="114">Jul</text><text x="96" y="114">Sep</text><text x="144" y="114">Nov</text><text x="192" y="114">Jan</text><text x="240" y="114">Mar</text><text x="282" y="114">Apr</text></g>
+          </svg>
+        </div></div>
+        <div class="vblock"><div class="vblock-h">支出类型结构 <span>占比</span></div><div class="vblock-b" id="structBars"></div></div>
+      </div>
+      <div class="vpage" id="v-struct">
+        <div class="vblock"><div class="vblock-h">业务类别帕累托 <span>柱＝金额 · 线＝累计</span></div><div class="vblock-b">
+          <svg class="chart" viewBox="0 0 300 155">
+            <g stroke="#E1E6EA"><line x1="26" y1="20" x2="290" y2="20"/><line x1="26" y1="65" x2="290" y2="65"/><line x1="26" y1="110" x2="290" y2="110"/></g>
+            <g fill="#2449E0">
+              <rect x="34" y="24" width="22" height="86"/><rect x="64" y="48" width="22" height="62" opacity=".9"/>
+              <rect x="94" y="68" width="22" height="42" opacity=".8"/><rect x="124" y="80" width="22" height="30" opacity=".7"/>
+              <rect x="154" y="88" width="22" height="22" opacity=".62"/><rect x="184" y="94" width="22" height="16" opacity=".54"/>
+              <rect x="214" y="98" width="22" height="12" opacity=".46"/><rect x="244" y="102" width="22" height="8" opacity=".4"/>
+            </g>
+            <path d="M45 112 L75 86 L105 66 L135 54 L165 46 L195 40 L225 36 L255 33" fill="none" stroke="#E5B12B" stroke-width="2"/>
+            <line x1="26" y1="110" x2="290" y2="110" stroke="#161C22"/>
+            <g fill="#596672" font-size="8" text-anchor="middle"><text x="45" y="124">整车</text><text x="75" y="124">售后</text><text x="105" y="124">备件</text><text x="135" y="124">营销</text><text x="165" y="124">行政</text><text x="195" y="124">IT</text><text x="225" y="124">保险</text><text x="255" y="124">其他</text></g>
+          </svg>
+        </div></div>
+        <div class="vblock"><div class="vblock-h">Category Details <span>部门 → 业务类别</span></div><div class="vblock-b">
+          <div class="kv"><span>销售部 · 整车采购</span><b>¥41,920,000</b></div>
+          <div class="kv"><span>售后部 · 售后维修</span><b>¥45,210,600</b></div>
+          <div class="kv"><span>售后部 · 配件采购</span><b>¥21,884,120</b></div>
+          <div class="kv"><span>市场费用 · 广告投放</span><b>¥14,586,200</b></div>
+          <div class="kv"><span>行政与人事 · 行政费用</span><b>¥18,442,800</b></div>
+        </div></div>
+      </div>
+      <div class="vpage" id="v-sup">
+        <div class="vblock"><div class="vblock-h">Top 10 Suppliers <span>点击下钻账本</span></div><div class="vblock-b" id="supBars"></div></div>
+        <div class="vblock"><div class="vblock-h">采购方式 <span>占比</span></div><div class="vblock-b" id="methodBars"></div></div>
+      </div>
+      <div class="vpage" id="v-frame">
+        <div class="alert"><b>执行率 37.45%</b>CV ¥639,349,191 · PA ¥239,431,029 · 超 100% 20 份 · 过期 70 份</div>
+        <div class="vblock"><div class="vblock-h">协议执行 Top <span>PA ÷ 预估金额_可加</span></div><div class="vblock-b">
+          <div class="kv"><span>FA-2026-0118 宝创配件</span><b>43.9%</b></div>
+          <div class="kv"><span>FA-2026-0092 冲击力广告</span><b>52.8%</b></div>
+          <div class="kv"><span>FA-2025-0304 中升配件</span><b>30.7%</b></div>
+          <div class="kv"><span>FA-2026-0041 安联保险</span><b>61.2%</b></div>
+          <div class="kv"><span>FA-2025-0198 广汇汽车</span><b>104.3%</b></div>
+        </div></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<button class="note-toggle" id="noteToggle">方案 D 说明</button>
+<div class="note-float" id="designNote">
+  <button id="closeNote">×</button>
+  <b>Split Desk · 设计方案 D</b><br>
+  与 B / C 的根本区别不是配色，而是<b>信息架构</b>：取消「切页看仪表盘」，改为单屏三窗格并发联动——①筛选与控制、②12 月支出脉冲 + 全宽账本、③右侧可切页的洞察栈。视觉改用硬边框、零圆角、零阴影、高信息密度的黑白＋电钴蓝＋警示黄，接近专业审计/交易终端。<br>
+  左窗格三段开关、中窗格月份脉冲、右窗格 4 个洞察页均可点击体验。
+</div>
+
+<script>
+var M=[16.8,13.4,19.2,16.1,23.6,18.4,25.8,20.3,27.4,21.6,29.1,22.9];
+var FW=[7.2,6.1,8.0,6.9,9.2,7.8,10.1,8.2,10.8,8.6,11.4,9.3];
+document.getElementById('pulseBars').innerHTML=M.map(function(v,i){
+  var h=Math.round(v/30*48), fh=Math.round(FW[i]/30*48);
+  return '<div class="pb'+(i===10?' on':'')+'" data-m="'+i+'" title="'+['Jul','Aug','Sep','Oct','Nov','Dec','Jan','Feb','Mar','Apr','May','Jun'][i]+' ¥'+(v+FW[i]).toFixed(1)+'M">'+
+    '<i class="fw" style="height:'+fh+'px"></i><i style="height:'+h+'px"></i>'+
+    '<span>'+['J','A','S','O','N','D','J','F','M','A','M','J'][i]+'</span></div>';
+}).join('');
+document.getElementById('pulseBars').addEventListener('click',function(e){
+  var b=e.target.closest('.pb'); if(!b) return;
+  this.querySelectorAll('.pb').forEach(function(x){x.classList.remove('on')});
+  b.classList.add('on');
+});
+function rows(el,data){ document.getElementById(el).innerHTML=data.map(function(r,i){
+  return '<div class="vlist-row'+(i<2?' hi':'')+'"><span class="nm">'+r[0]+'</span>'+
+    '<span class="tr"><i style="width:'+r[2]+'%;background:'+(i<2?'#2449E0':'#8AA3DC')+'"></i></span>'+
+    '<b>'+r[1]+'</b></div>'; }).join('');
+}
+rows('structBars',[['整车及配件','50.0%',100],['售后维修','29.4%',59],['广告营销','13.5%',27],['行政及其他','7.1%',14]]);
+rows('supBars',[['深圳市宝创汽车配件','¥18.4M',100],['广州冲击力广告','¥9.8M',53],['中升集团配件中心','¥8.1M',44],['深圳安联保险代理','¥6.4M',35],['宝创南山售后中心','¥5.9M',32],['东莞中升汽车销售','¥5.1M',28],['上海宝诚汽车服务','¥4.7M',26],['广州广汇汽车配件','¥4.2M',23]]);
+rows('methodBars',[['框架协议','¥82.1M',100],['比价','¥64.8M',79],['招标','¥38.2M',47],['单一来源','¥21.1M',26]]);
+document.getElementById('triList').addEventListener('click',function(e){
+  var b=e.target.closest('.tri-g button'); if(!b) return;
+  b.parentNode.querySelectorAll('button').forEach(function(x){x.classList.remove('on')});
+  b.classList.add('on');
+});
+document.getElementById('vtabs').addEventListener('click',function(e){
+  var b=e.target.closest('button[data-v]'); if(!b) return;
+  this.querySelectorAll('button').forEach(function(x){x.classList.remove('on')});
+  b.classList.add('on');
+  document.querySelectorAll('.vpage').forEach(function(x){x.classList.remove('on')});
+  document.getElementById('v-'+b.dataset.v).classList.add('on');
+});
+document.getElementById('noteToggle').addEventListener('click',function(){
+  var n=document.getElementById('designNote'); n.style.display=n.style.display==='block'?'none':'block';
+});
+document.getElementById('closeNote').addEventListener('click',function(){
+  document.getElementById('designNote').style.display='none';
+});
+</script>
+</body>
+</html>

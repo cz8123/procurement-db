@@ -3,7 +3,7 @@
 // 同时验证表格视图布局（无合计行/无汇总按钮）、数值排序、金额筛选仍正常。
 const puppeteer = require("C:/Users/CONG ZHU/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core");
 const fs = require("fs");
-const OUT = "D:/code/采购数据库建设/grid_sum_result.txt";
+const OUT = "D:/code/采购数据库建设/logs/grid_sum_result.txt";
 const lines = [];
 const log = s => { lines.push(s); console.log(s); };
 const save = () => fs.writeFileSync(OUT, lines.join("\n"), "utf8");

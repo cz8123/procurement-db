@@ -1298,7 +1298,6 @@
       <div class="navtab" id="navModel" onclick="showView('model')">模型视图</div>
       <div class="navtab" id="navAgg" onclick="showView('agg')">映射聚合<span class="agg-dot" id="aggDot" title="有新增取值未映射"></span></div>
       <div class="navtab" id="navTransform" onclick="showView('transform')">数据转换</div>
-      <div class="navtab" id="navMaint" onclick="showView('maint')">维护中心</div>
     </nav>
     <span class="spacer"></span>
     <button class="btn ghost" id="btnRebuildDash" onclick="rebuildDash()"
@@ -1790,9 +1789,11 @@ function fmt(n){
   const x = Number(n);
   return isNaN(x) ? String(n) : x.toLocaleString(undefined,{maximumFractionDigits:2});
 }
-function toast(msg){
+let gToastTimer = null;
+function toast(msg, ms){
   const t=document.getElementById("toast"); t.textContent=msg; t.classList.add("show");
-  setTimeout(()=>t.classList.remove("show"),2400);
+  clearTimeout(gToastTimer);
+  gToastTimer = setTimeout(()=>t.classList.remove("show"), ms || 2400);
 }
 function showResult(id, ok, msg){
   const el=document.getElementById(id); el.className="result "+(ok?"ok":"err"); el.textContent=msg;
@@ -1818,10 +1819,11 @@ document.querySelectorAll(".mask").forEach(m=>m.addEventListener("click",e=>{
 async function rebuildDash(){
   const btn = document.getElementById("btnRebuildDash");
   if(!btn || btn.disabled) return;
-  if(!confirm("将从事实表重新生成看板底表 dash_po（约 4 秒），只覆盖 dash_* 三张表，"
+  if(!confirm("将从事实表重新生成看板底表 dash_po（约 10 秒），只覆盖 dash_* 三张表，"
     + "不改动任何事实表。\n重建期间不要导入数据。继续？")) return;
   const old = btn.innerHTML;
   btn.disabled = true; btn.textContent = "重建中…";
+  toast("正在重建底表，请稍候（约 10 秒）…", 15000);
   try{
     const r = await api("/api/dash/rebuild", {method:"POST"});
     toast(`底表已重建：${(r.rows||0).toLocaleString()} 行`);
@@ -2039,6 +2041,11 @@ async function loadTables(){
       if(tb) tb.style.display = "none";
       if(pg) pg.style.display = "none";
     }
+    // 「刷新」按钮：表清单更新后把当前表的数据也重读一遍（行数/内容可能变了），
+    // 但筛选、排序、页码全部沿用当前 state —— 刷新不改变正在看的视图。
+    if(state.table && state.view === "table" && g && !g.querySelector(".welcome")){
+      await loadRows();
+    }
   }catch(e){ toast("加载表列表失败: "+e.message); }
 }
 
@@ -2144,10 +2151,20 @@ async function selectTable(t){
   document.getElementById("toolbar").style.display = "flex";
   document.getElementById("filterBar").style.display = "none";
   document.getElementById("pager").style.display = "flex";
-  state.page = 1; state.search = "";
-  state.filters = []; state.visibleCols = null; state.sort=""; state.order="asc";
-  document.getElementById("searchInput").value = "";
+  // 恢复该表上次的筛选/排序（刷新、切表回来都保持视图）；没有记录则用后端默认（日期降序）
+  const saved = loadTableState(t);
+  state.page = saved && saved.page ? saved.page : 1;
+  state.search = saved && saved.search ? saved.search : "";
+  state.filters = saved && Array.isArray(saved.filters) ? saved.filters : [];
+  state.sort = saved && saved.sort ? saved.sort : "";
+  state.order = saved && saved.order ? saved.order : "desc";
+  state.visibleCols = null;
+  document.getElementById("searchInput").value = state.search;
   await loadSchema();
+  // 表结构可能变过，剔除已不存在的筛选列，避免后端报 unknown column
+  if(state.filters.length){
+    state.filters = state.filters.filter(f => state.columns.indexOf(f.col) >= 0);
+  }
   await loadRows();
   document.querySelectorAll(".titem").forEach(el=>{
     el.classList.toggle("active", el.querySelector(".tname").title===t);
@@ -2219,8 +2236,30 @@ async function loadRows(){
   try{
     const d = await api(`/api/tables/${encodeURIComponent(state.table)}/rows?`+p);
     state.data = d.rows; state.total = d.total;
+    // 后端在没指定排序时兜底「日期降序」；把实际生效的排序列同步回来，表头箭头才对得上
+    if(d.sort){ state.sort = d.sort; state.order = d.order || "desc"; }
+    saveTableState();
     renderTable(d);
   }catch(e){ toast("加载数据失败: "+e.message); }
+}
+
+/* 每张表的筛选/排序/页码单独记住（sessionStorage）。
+   目的：点「刷新」或按 F5 重新加载后，当前筛选视图不被重置。
+   用户主动清空筛选（清空按钮）时也会走到 saveTableState，存的就是空状态。 */
+function saveTableState(){
+  if(!state.table) return;
+  try{
+    sessionStorage.setItem("tblState:"+state.table, JSON.stringify({
+      sort:state.sort, order:state.order, filters:state.filters,
+      search:state.search, page:state.page, size:state.size
+    }));
+  }catch(e){}
+}
+function loadTableState(t){
+  try{
+    const raw = sessionStorage.getItem("tblState:"+t);
+    return raw ? JSON.parse(raw) : null;
+  }catch(e){ return null; }
 }
 
 function visibleCols(d){ return d.columns.filter(c=>!state.visibleCols || state.visibleCols.has(c)); }
@@ -3670,7 +3709,6 @@ async function restoreViewFromHash(){
   if(raw === "agg"){ showView("agg"); return; }
   if(raw === "quality"){ showView("agg"); return; }   // 旧链接：质量检查已下线
   if(raw === "transform"){ showView("transform"); return; }
-  if(raw === "maint"){ showView("maint"); return; }
 }
 
 /* ============ 视图切换：表浏览 / 模型视图 / 映射聚合 / 数据转换 ============ */
@@ -3692,7 +3730,6 @@ function showView(v){
   document.getElementById("navModel").classList.toggle("active", v === "model");
   document.getElementById("navAgg").classList.toggle("active", v === "agg");
   document.getElementById("navTransform").classList.toggle("active", v === "transform");
-  document.getElementById("navMaint").classList.toggle("active", v === "maint");
   document.querySelectorAll("#tableList .titem").forEach(el => el.classList.remove("active"));
   // 模型视图要占满可用高度（画布自身滚动），其余视图沿用外层滚动
   const isModel = (v === "model");
@@ -3712,7 +3749,6 @@ function showView(v){
   if(v === "model"){ renderModelPage(); }
   else if(v === "agg"){ renderAggPage(); }
   else if(v === "transform"){ renderTransformPage(); }
-  else if(v === "maint"){ renderMaintPage(); }
   else {
     if(state.table){ loadRows(); }
     else { grid.innerHTML = welcomeHTML(); }
@@ -5073,269 +5109,7 @@ const TF_EXTRA_OPTS = {
 };
 const TF_OP_DESC = {};
 
-/* ============ 维护中心：规则 / 样本 / 日志 ============ */
-let mtTab = "rules";
-let mtStat = null;
-async function renderMaintPage(){
-  const grid = document.getElementById("grid");
-  grid.innerHTML = `<div class="mt-page">
-    <div class="mt-head">
-      <div><div class="mt-title">维护中心</div>
-        <div class="mt-sub">导入新数据后按规则与训练样本自动维护维度映射 / 聚合归集 / 业务类别</div></div>
-      <div class="mt-actions">
-        <button class="btn ghost" onclick="mtRun()">立即维护</button>
-        <button class="btn" onclick="mtSeed()">初始化训练样本</button>
-      </div>
-    </div>
-    <div class="mt-tabs">
-      <div class="mt-tab ${mtTab==='rules'?'active':''}" onclick="mtSwitch('rules')">规则中心</div>
-      <div class="mt-tab ${mtTab==='samples'?'active':''}" onclick="mtSwitch('samples')">样本与匹配度</div>
-      <div class="mt-tab ${mtTab==='logs'?'active':''}" onclick="mtSwitch('logs')">运行日志</div>
-    </div>
-    <div id="mtBody" class="mt-body"><div class="mt-empty">加载中…</div></div>
-  </div>`;
-  try{
-    mtStat = await api("/api/maint/stats");
-    mtRenderBody();
-  }catch(e){
-    document.getElementById("mtBody").innerHTML = '<div class="mt-empty">加载失败：'+esc(e.message)+'</div>';
-  }
-}
-function mtSwitch(t){ mtTab=t; renderMaintPage(); }
-function mtRenderBody(){
-  const box=document.getElementById("mtBody"); if(!box||!mtStat) return;
-  if(mtTab==='rules') box.innerHTML = mtRulesHTML();
-  else if(mtTab==='samples') box.innerHTML = mtSamplesHTML();
-  else box.innerHTML = mtLogsHTML();
-}
-function mtRulesHTML(){
-  const rs=mtStat.rules||[];
-  const cats=mtStat.categories||[];
-  let h=`<div class="mt-tip">每个业务类别的既有规则（含训练样本与手工规则）按优先级从小到大执行、命中即停。点类别卡片上的「+ 新增规则」只针对该类别；规则由助手编译成结构化 JSON 后保存，运行时只执行结构、不做语义理解。</div>`;
-  // 类别概览卡片
-  h+='<div class="mt-cats">';
-  cats.forEach(c=>{
-    h+=`<div class="mt-cat-card"><div class="mt-cat-n">${esc(c.name)}</div>`
-      +`<div class="mt-cat-m">规则 ${c.rules} 条 · 样本 ${c.samples.toLocaleString()} 条</div>`
-      +`<button class="btn sm" onclick="mtEditRule(0,'${esc(c.name)}')">+ 新增规则</button></div>`;
-  });
-  h+=`<div class="mt-cat-card mt-cat-add"><div class="mt-cat-n">+ 新增业务类别</div>`
-    +`<div class="mt-cat-m">在数据表新增一列类别 + 对应匹配度</div>`
-    +`<button class="btn ghost sm" onclick="mtAddCategory()">添加类别</button></div>`;
-  h+='</div>';
-  if(!rs.length) return h+'<div class="mt-empty">还没有规则。点类别卡片上的「+ 新增规则」，或让助手帮你把一句话编译成规则。</div>';
-  // 按类别分组，每条规则用自然语言描述展示（合并原「规则说明」）
-  const groups={}; rs.forEach(r=>{ (groups[r.board]||(groups[r.board]=[])).push(r); });
-  cats.forEach(c=>{
-    const list=(groups[c.name]||[]).slice().sort((a,b)=>(a.priority-b.priority)||(a.id-b.id));
-    if(!list.length) return;
-    h+=`<div class="mt-group"><div class="mt-group-h">${esc(c.name)} <span class="mt-count">${list.length} 条规则</span></div>`;
-    h+='<ol class="mt-rule-list">';
-    list.forEach(r=>{
-      h+=`<li class="mt-rule-item ${r.enabled?'':'mt-disabled'}" id="mtRuleLi${r.id}" onclick="if(event.target.tagName!=='A')mtRuleDetailInline(${r.id})">`
-        +`<div class="mt-rule-sent">${esc(r.desc||r.nl_text||'')}</div>`
-        +`<div class="mt-rule-meta">优先级 ${r.priority} · 命中 ${r.hit_count} 次`
-        +(r.enabled?'':' · <span class="mt-off">已停用</span>')
-        +(r.name?' · '+esc(r.name):'')
-        +` · <a href="javascript:;" onclick="mtEditRule(${r.id})">编辑</a>`
-        +` · <a href="javascript:;" onclick="mtToggle(${r.id})">${r.enabled?'停用':'启用'}</a>`
-        +` · <a href="javascript:;" onclick="mtRuleDetailInline(${r.id})">匹配写法</a>`
-        +` · <a href="javascript:;" onclick="mtDelRule(${r.id})">删除</a>`
-        +`</div><div class="mt-rule-detail" id="mtDetail${r.id}" style="display:none;"></div></li>`;
-    });
-    h+='</ol></div>';
-  });
-  return h;
-}
-async function mtAddCategory(){
-  if(!confirm("确定新增一个业务类别？会在业务分类表加『业务类别N』和『匹配度N』两列。")) return;
-  try{
-    const r=await api('/api/maint/add-category',{method:'POST'});
-    toast('已新增 '+r.name); await renderMaintPage();
-  }catch(e){ toast(e.message); }
-}
-async function mtRuleDetailInline(id){
-  const box=document.getElementById('mtDetail'+id); if(!box) return;
-  if(box.style.display==='block'){ box.style.display='none'; return; }
-  box.style.display='block'; box.innerHTML='<div class="mt-empty">加载中…</div>';
-  try{
-    const r=await api('/api/maint/rules/'+id+'/matches');
-    if(!r.ok){ box.innerHTML='<div class="mt-empty">'+esc(r.error||'加载失败')+'</div>'; return; }
-    if(!r.items.length){ box.innerHTML='<div class="mt-empty">当前没有匹配到任何写法</div>'; return; }
-    let hh=`<div class="mt-detail-hd">匹配到 <b>${r.variants}</b> 种写法 / <b>${r.total_rows.toLocaleString()}</b> 行`
-      +(r.truncated?'（仅显示前 '+r.items.length+' 种）':'')+`</div>`;
-    hh+='<table class="mt-table mt-detail-table"><thead><tr><th>供应商写法</th><th>当前类别1</th><th>行数</th></tr></thead><tbody>';
-    r.items.forEach(x=>{ hh+=`<tr><td>${esc(x.supplier)}</td><td>${esc(x.cat1||'（空）')}</td><td>${x.rows}</td></tr>`; });
-    box.innerHTML=hh+'</tbody></table>';
-  }catch(e){ box.innerHTML='<div class="mt-empty">加载失败：'+esc(e.message)+'</div>'; }
-}
-function mtReadableHTML(){
-  const rs=mtStat.rules||[];
-  const boardName={};
-  let h=`<div class="mt-tip">下面是当前全部匹配规则的自然语言描述，按板块分组、优先级从小到大排列（命中即停）。描述由实际规则结构生成，与实际执行一致。</div>`;
-  if(!rs.length) return h+'<div class="mt-empty">还没有匹配规则。到「匹配规则」页新增，或让助手把一句话编译成规则。</div>';
-  const groups={};
-  rs.forEach(r=>{ (groups[r.board]||(groups[r.board]=[])).push(r); });
-  Object.keys(groups).forEach(b=>{
-    h+=`<div class="mt-group"><div class="mt-group-h">${boardName[b]||b} <span class="mt-count">${groups[b].length} 条</span></div>`;
-    h+='<ol class="mt-rule-list">';
-    groups[b].forEach(r=>{
-      h+=`<li class="mt-rule-item ${r.enabled?'':'mt-disabled'}" onclick="mtRuleDetail(${r.id})">`
-        +`<div class="mt-rule-sent">${esc(r.desc||r.nl_text||'')}</div>`
-        +`<div class="mt-rule-meta">优先级 ${r.priority} · 命中 ${r.hit_count} 次`
-        +(r.enabled?'':' · <span class="mt-off">已停用</span>')
-        +(r.name?' · '+esc(r.name):'')+' · <span class="mt-detail-link">查看匹配写法 ▸</span>'+`</div>`
-        +`<div class="mt-rule-detail" id="mtDetail${r.id}" style="display:none;"></div></li>`;
-    });
-    h+='</ol></div>';
-  });
-  return h;
-}
-async function mtRuleDetail(id){
-  const box=document.getElementById('mtDetail'+id); if(!box) return;
-  if(box.style.display==='block'){ box.style.display='none'; return; }
-  box.style.display='block'; box.innerHTML='<div class="mt-empty">加载中…</div>';
-  try{
-    const r=await api('/api/maint/rules/'+id+'/matches');
-    if(!r.ok){ box.innerHTML='<div class="mt-empty">'+esc(r.error||'加载失败')+'</div>'; return; }
-    if(!r.items.length){ box.innerHTML='<div class="mt-empty">当前没有匹配到任何写法</div>'; return; }
-    let h=`<div class="mt-detail-hd">匹配到 <b>${r.variants}</b> 种写法 / <b>${r.total_rows.toLocaleString()}</b> 行`
-      +(r.truncated?'（仅显示前 '+r.items.length+' 种）':'')+`</div>`;
-    h+='<table class="mt-table mt-detail-table"><thead><tr><th>供应商写法</th><th>当前类别1</th><th>行数</th></tr></thead><tbody>';
-    r.items.forEach(x=>{ h+=`<tr><td>${esc(x.supplier)}</td><td>${esc(x.cat1||'（空）')}</td><td>${x.rows}</td></tr>`; });
-    box.innerHTML=h+'</tbody></table>';
-  }catch(e){ box.innerHTML='<div class="mt-empty">加载失败：'+esc(e.message)+'</div>'; }
-}
-function mtSamplesHTML(){
-  const s=mtStat.samples||{};
-  const total=mtStat.samples_total||0;
-  const srcLabel={seed:'样本', manual:'手动', training:'训练写入'};
-  let h=`<div class="mt-tip">训练特征仅取「供应商名称关键字 + 说明核心采购内容」。手动改动哪个类别，就只把该类别匹配度标「手动」并写入样本库；「手动」与「样本」同等作为训练数据。</div>
-    <div class="mt-cards">
-      <div class="mt-card"><div class="mt-card-n">${total.toLocaleString()}</div><div class="mt-card-l">训练样本总数</div></div>
-      ${Object.entries(s).map(([k,v])=>'<div class="mt-card"><div class="mt-card-n">'+v.toLocaleString()+'</div><div class="mt-card-l">'+(srcLabel[k]||k)+'</div></div>').join('')}
-    </div>`;
-  h+=`<div class="mt-bar" style="flex-wrap:wrap;gap:6px"><input id="mtRef" class="mt-input" placeholder="PRPO 单号">
-      <input id="mtCat1" class="mt-input" placeholder="业务子类别">
-      <input id="mtCat2" class="mt-input" placeholder="保险类别">
-      ${(mtStat.categories||[]).filter(c=>c.name&&c.name!=='业务子类别'&&c.name!=='保险类别').map(c=>`<input id="mtCat_${esc(c.name)}" class="mt-input" placeholder="${esc(c.name)}">`).join('')}
-      <input id="mtDeptCat" class="mt-input" placeholder="业务类别">
-      <button class="btn" onclick="mtAdjust()">调整并训练</button></div>`;
-  const dist=mtStat.match_dist||{};
-  const entries=Object.entries(dist).sort((a,b)=>b[1]-a[1]);
-  h+='<table class="mt-table"><thead><tr><th>匹配度 / 来源</th><th>行数</th></tr></thead><tbody>'
-    +entries.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.toLocaleString()}</td></tr>`).join('')
-    +'</tbody></table>';
-  return h;
-}
-function mtLogsHTML(){
-  const ls=mtStat.logs||[];
-  if(!ls.length) return '<div class="mt-empty">还没有维护记录。导入新数据后会自动维护，或点「立即维护」。</div>';
-  let h='<table class="mt-table"><thead><tr><th>时间</th><th>板块</th><th>触发</th><th>扫描行</th><th>更新行</th></tr></thead><tbody>';
-  ls.forEach(l=>{ h+=`<tr><td>${esc(l.run_at)}</td><td>${esc(l.board)}</td><td>${esc(l.trigger)}</td><td>${l.new_rows}</td><td>${l.applied}</td></tr>`; });
-  return h+'</tbody></table>';
-}
-function mtEditRule(id, presetBoard){
-  const r=(mtStat.rules||[]).find(x=>x.id===id)||{};
-  const box=document.getElementById("mtBody");
-  const nl = r.nl_text || r.desc || '';
-  const cats=(mtStat.categories||[]).map(x=>x.name);
-  const boardOpts=cats.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  box.insertAdjacentHTML('beforeend', `<div class="mt-modal" id="mtModal">
-    <div class="mt-modal-c">
-      <div class="mt-modal-h">${id?'编辑规则':'新增规则'}<a href="javascript:;" onclick="mtCloseModal()">×</a></div>
-      <div class="mt-modal-b">
-        <label>用一句话描述规则</label>
-        <textarea id="mRuleNL" class="mt-textarea" placeholder="如：供应商为华晨宝马的，是否厂家采购都归为是" oninput="mtCompile()">${esc(nl)}</textarea>
-        <div class="mt-hint" id="mCompileHint">支持「供应商/说明/部门」+「为/包含/不含/以…开头/等于」+「归为…」；写入字段由下方板块决定</div>
-        <div class="mt-preview" id="mRulePreview" style="display:none;"></div>
-        <label>板块（决定写入字段）</label><select id="mRuleBoard" class="mt-input" onchange="mtCompile()">
-          ${boardOpts}</select>
-        <label>名称（可留空，自动生成）</label><input id="mRuleName" class="mt-input" value="${esc(r.name||'')}">
-        <label>优先级（小的先执行）</label><input id="mRulePri" class="mt-input" type="number" value="${r.priority||100}">
-        <div class="mt-err" id="mtErr"></div>
-      </div>
-      <div class="mt-modal-f"><button class="btn ghost" onclick="mtCloseModal()">取消</button>
-        <button class="btn" onclick="mtSaveRule(${id||0})">保存</button></div>
-    </div></div>`);
-  const boardSel=document.getElementById("mRuleBoard");
-  if(r.board) boardSel.value=r.board;
-  else if(presetBoard) boardSel.value=presetBoard;
-  try{ window._mtCompiled = r.rule_json ? JSON.parse(r.rule_json) : null; }
-  catch(e){ window._mtCompiled = null; }
-  if(window._mtCompiled) mtShowPreview(r.desc||'');
-}
-function mtCloseModal(){ const m=document.getElementById("mtModal"); if(m) m.remove(); window._mtCompiled=null; }
-async function mtCompile(){
-  const text=document.getElementById('mRuleNL').value.trim();
-  const hint=document.getElementById('mCompileHint');
-  const boardSel=document.getElementById('mRuleBoard');
-  const board=boardSel ? boardSel.value : '';
-  if(!text){ window._mtCompiled=null; mtShowPreview(''); hint.textContent=''; return; }
-  try{
-    const r=await api('/api/maint/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,board})});
-    window._mtCompiled=r.rule; hint.textContent=''; mtShowPreview(r.desc);
-  }catch(e){ window._mtCompiled=null; hint.textContent=''; mtShowPreview('', e.message); }
-}
-function mtShowPreview(desc, err){
-  const p=document.getElementById('mRulePreview'); if(!p) return;
-  if(err){ p.style.display='block'; p.className='mt-preview mt-preview-err'; p.textContent='无法识别：'+err; return; }
-  if(!desc){ p.style.display='none'; return; }
-  p.style.display='block'; p.className='mt-preview'; p.innerHTML='<b>规则理解为：</b>'+esc(desc);
-}
-async function mtSaveRule(id){
-  const err=document.getElementById("mtErr"); err.textContent="";
-  const text=document.getElementById("mRuleNL").value.trim();
-  let rule=window._mtCompiled;
-  if(!rule){
-    try{ const r=await api('/api/maint/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
-      rule=r.rule; }catch(e){ err.textContent=e.message; return; }
-  }
-  const board=document.getElementById("mRuleBoard").value;
-  // 板块决定写入字段：then 只保留板块对应字段，值取编译出的首个非空值
-  const vals=Object.values(rule.then||{}).filter(v=>String(v||"").trim());
-  rule.then={}; rule.then[board]=vals[0]||"";
-  const body={board:board,
-    name:document.getElementById("mRuleName").value || text.slice(0,20),
-    nl_text:text,
-    rule:rule, priority:parseInt(document.getElementById("mRulePri").value)||100, enabled:1};
-  if(id) body.id=id;
-  try{ await api("/api/maint/rules",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-    mtCloseModal(); await renderMaintPage(); toast("规则已保存"); }
-  catch(e){ err.textContent=e.message; }
-}
-async function mtToggle(id){ try{ await api("/api/maint/rules/"+id+"/toggle",{method:"POST"}); await renderMaintPage(); }catch(e){toast(e.message);} }
-async function mtDelRule(id){ if(!confirm("删除这条规则？")) return;
-  try{ await api("/api/maint/rules/"+id,{method:"DELETE"}); await renderMaintPage(); }catch(e){toast(e.message);} }
-async function mtAdjust(){
-  const ref=document.getElementById("mtRef").value.trim();
-  if(!ref){ toast("请填 PRPO 单号"); return; }
-  const body={ref_no:ref};
-  const put=(key,id)=>{ const el=document.getElementById(id); if(el&&el.value.trim()) body[key]=el.value.trim(); };
-  put("cat1","mtCat1"); put("cat2","mtCat2"); put("deptcat","mtDeptCat");
-  (mtStat.categories||[]).forEach(c=>{
-    if(c.name==='业务子类别'||c.name==='保险类别'||c.name==='业务类别') return;
-    if(c.name==='是否内部采购'){ put("cat3","mtCat_"+c.name); return; }
-    if(c.name==='是否厂家采购'){ put("cat4","mtCat_"+c.name); return; }
-    const m=c.name.match(/^业务子类别(\d+)$/);
-    if(m) put("cat"+m[1],"mtCat_"+c.name);
-  });
-  if(Object.keys(body).length<2){ toast("至少填写一个类别"); return; }
-  try{ const r=await api("/api/maint/adjust",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify(body)}); toast(r.msg||"已调整"); await renderMaintPage(); }
-  catch(e){ toast(e.message); }
-}
-async function mtRun(){
-  if(!confirm("对未分类 / 低置信行按规则与训练样本重新匹配？")) return;
-  toast("正在维护…");
-  try{ const r=await api("/api/maint/run",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
-    toast(`维护完成：扫描 ${r.scanned} 行，更新 ${r.applied} 行`); await renderMaintPage(); }
-  catch(e){ toast(e.message); }
-}
-async function mtSeed(){
-  try{ const r=await api("/api/maint/seed",{method:"POST"}); toast(`训练样本 ${r.seeded} 行新增，共 ${r.total} 行`); await renderMaintPage(); }
-  catch(e){ toast(e.message); }
-}
+/* 维护中心已移除（2026-12-14）：规则改为独立表 fc_rule(id, rule)，由 fc_llm_label.py 导出给大模型。 */
 
 async function renderTransformPage(){
   const grid = document.getElementById("grid");

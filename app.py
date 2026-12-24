@@ -55,6 +55,10 @@ KNOWN_TABLES.add("fct_company_location")
 KNOWN_TABLES.add("dim_supplier_alias")
 # 业务分类维度（fc_category_build.py 从 FC占比分析 清洁版重建）
 KNOWN_TABLES.add("dim_fc_category")
+# 匹配规则表（自增主键 + 规则长文本，匹配时由大模型读取）
+KNOWN_TABLES.add("fc_rule")
+# 合法取值扩展（规则要用、但库里还没出现过的新标签值）
+KNOWN_TABLES.add("fc_legal_value")
 
 # 表名 -> (中文简称, 一句话说明)  —— 供前端展示与检索使用
 TABLE_LABELS = {
@@ -69,7 +73,9 @@ TABLE_LABELS = {
     "dim_exception_reason": ("豁免理由", "单一来源 / 豁免理由字典"),
     "dim_expense_type": ("支出类型", "支出类型（CAPEX / OPEX 等）"),
     "dim_supplier_alias": ("供应商别名", "供应商名称变体 → 规范名（空格/大小写/标点归并）"),
-    "dim_fc_category": ("业务分类(FC)", "PRPO 全量单号 → 业务类别/业务子类别/2/3（样本行标「样本」+ 其余推断带百分比匹配度）+ PRPO 部门/说明/供应商/提交日期"),
+    "dim_fc_category": ("业务分类(FC)", "PRPO 全量单号 → 提交日期/说明/供应商 + 业务类别/业务子类别/保险类别/是否内部采购/是否厂家采购及各自匹配度（样本行标「样本」）；部门不再存本表，看 fct_prpo.部门"),
+    "fc_rule": ("匹配规则", "规则表：自增主键 + 规则长文本；匹配时由大模型读取，系统不自动执行"),
+    "fc_legal_value": ("合法取值", "规则要用但库里还没出现过的新标签值（如新增子类别「车辆加油」），供打标校验放行"),
     # 事实 / 交易表
     "fct_supplier": ("供应商列表", "供应商准入 / 资格提交记录（事实表）"),
     "fct_preapproval": ("集采前置审批", "集采项目前置审批单"),
@@ -680,7 +686,10 @@ def _run_board_export():
         proc = subprocess.run(
             [sys.executable, "board_export.py"],
             cwd=_APP_DIR, env=env, timeout=900,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            # 用 pythonw 后台启动时父进程没有控制台，子进程若默认新建控制台会闪黑窗
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         out = (proc.stdout or b"").decode("utf-8", "replace")
         if proc.returncode != 0:
@@ -740,202 +749,9 @@ def api_board_export_download():
 
 
 # ---------------------------------------------------------------------------
-# 维护中心：规则 + 训练样本 + 自动维护（maint_engine）
-#   自然语言规则由对话端编译为结构化 JSON 后写入；运行时只执行结构，不做语义理解。
+# 维护中心已移除（2026-12-14）：规则改为独立表 fc_rule(id, rule)，
+# 由 fc_llm_label.py 在匹配时导出给大模型；系统内无自动分类/样本/规则解析。
 # ---------------------------------------------------------------------------
-@app.route("/api/maint/stats")
-def api_maint_stats():
-    con = maint_engine.con_open()
-    try:
-        st = maint_engine.rule_stats(con)
-        st["samples_total"] = con.execute("SELECT COUNT(*) FROM maint_sample").fetchone()[0]
-        st["rules_total"] = con.execute("SELECT COUNT(*) FROM maint_rule").fetchone()[0]
-        cats = maint_engine.categories_of(con)
-        st["boards"] = [{"key": k, "label": k} for k in cats]
-        def _sample_count(c):
-            n = str(c).replace("业务类别", "")
-            if n == "1":
-                return con.execute("SELECT COUNT(*) FROM maint_sample WHERE TRIM(COALESCE(cat1,''))<>''").fetchone()[0]
-            if n == "2":
-                return con.execute("SELECT COUNT(*) FROM maint_sample WHERE TRIM(COALESCE(cat2,''))<>''").fetchone()[0]
-            return con.execute("SELECT COUNT(*) FROM maint_sample WHERE cats_json LIKE ?",
-                               ('%"' + c + '":"%',)).fetchone()[0]
-        st["categories"] = [{
-            "name": c,
-            "rules": sum(1 for r in st["rules"] if r.get("board") == c and r.get("enabled")),
-            "samples": _sample_count(c),
-        } for c in cats]
-        return jsonify({"ok": True, **st})
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/rules", methods=["POST"])
-def api_maint_rule_save():
-    """新增/修改规则：body={id?,board,name,nl_text,rule(json|str),priority,enabled}"""
-    body = request.get_json(force=True, silent=True) or {}
-    rule = body.get("rule")
-    if isinstance(rule, str):
-        try:
-            rule = json.loads(rule)
-        except Exception:
-            return jsonify({"ok": False, "error": "rule 不是合法 JSON"}), 400
-    ok, err = maint_engine.validate_rule(rule or {})
-    if not ok:
-        return jsonify({"ok": False, "error": err}), 400
-    board = (body.get("board") or "业务子类别").strip()
-    con = maint_engine.con_open()
-    try:
-        if board not in maint_engine.categories_of(con):
-            return jsonify({"ok": False, "error": "未知板块"}), 400
-        now = maint_engine._now()
-        rj = json.dumps(rule, ensure_ascii=False)
-        name = (body.get("name") or rule.get("when", {}).get("value", "规则")).strip()
-        nl = (body.get("nl_text") or "").strip()
-        priority = int(body.get("priority") or 100)
-        enabled = 1 if body.get("enabled", 1) else 0
-        rid = body.get("id")
-        if rid:
-            con.execute(
-                "UPDATE maint_rule SET board=?,name=?,nl_text=?,rule_json=?,priority=?,enabled=?,updated_at=? WHERE id=?",
-                (board, name, nl, rj, priority, enabled, now, rid))
-        else:
-            cur = con.execute(
-                "INSERT INTO maint_rule(board,name,nl_text,rule_json,priority,enabled,created_at,updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?)",
-                (board, name, nl, rj, priority, enabled, now, now))
-            rid = cur.lastrowid
-        con.commit()
-        return jsonify({"ok": True, "id": rid})
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/rules/<int:rid>", methods=["DELETE"])
-def api_maint_rule_delete(rid):
-    con = maint_engine.con_open()
-    try:
-        con.execute("DELETE FROM maint_rule WHERE id=?", (rid,))
-        con.commit()
-        return jsonify({"ok": True})
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/rules/<int:rid>/toggle", methods=["POST"])
-def api_maint_rule_toggle(rid):
-    con = maint_engine.con_open()
-    try:
-        con.execute("UPDATE maint_rule SET enabled=1-enabled WHERE id=?", (rid,))
-        con.commit()
-        return jsonify({"ok": True})
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/adjust", methods=["POST"])
-def api_maint_adjust():
-    """人工调整单行类别（业务子类别/2/3 + 业务类别）：即时生效 + 持久化训练样本。
-
-    只把 body 中实际提供的类别标为「手动」并写回；未提供/留空的类别不动。
-    """
-    body = request.get_json(force=True, silent=True) or {}
-    ref = (body.get("ref_no") or "").strip()
-    if not ref:
-        return jsonify({"ok": False, "error": "单号必填"}), 400
-    # 收集本次提供的类别（含动态业务子类别N + 业务类别）
-    cats, changed = {}, []
-    for cname, key in (("业务子类别", "cat1"), ("保险类别", "cat2"),
-                       ("是否内部采购", "cat3"), ("是否厂家采购", "cat4"),
-                       ("业务类别", "deptcat")):
-        if key in body:
-            cats[cname] = str(body.get(key) or "").strip()
-            if cats[cname]:
-                changed.append(cname)
-    if not changed:
-        return jsonify({"ok": False, "error": "至少填写一个类别"}), 400
-    con = maint_engine.con_open()
-    try:
-        # 未提供 cat1/cat2 时，从库里读当前值补齐，避免训练集写入空类别
-        cur = con.execute(
-            'SELECT "业务子类别","保险类别" FROM dim_fc_category WHERE "prpo单号"=?',
-            (ref,)).fetchone()
-        if cur:
-            cats.setdefault("业务子类别", str(cur["业务子类别"] or "").strip())
-            cats.setdefault("保险类别", str(cur["保险类别"] or "").strip())
-        c1 = cats.get("业务子类别", "")
-        c2 = cats.get("保险类别", "")
-        ok, msg = maint_engine.save_sample(
-            con, ref, c1, c2, source="manual", cats=cats, changed=changed)
-        return jsonify({"ok": ok, "msg": msg})
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/run", methods=["POST"])
-def api_maint_run():
-    """手动触发全量/增量维护。body={trigger,ref_nos?}"""
-    body = request.get_json(force=True, silent=True) or {}
-    refs = body.get("ref_nos") or None
-    con = maint_engine.con_open()
-    try:
-        backup = _db_backup("maint_run")
-        r = maint_engine.auto_maintain_category(
-            con, trigger=(body.get("trigger") or "手动"), ref_nos=refs, backup=backup)
-        return jsonify({"ok": True, **r})
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/seed", methods=["POST"])
-def api_maint_seed():
-    """把清洁版原始行灌入训练样本库（幂等）。"""
-    con = maint_engine.con_open()
-    try:
-        n = maint_engine.seed_samples(con, force=bool(request.args.get("force")))
-        return jsonify({"ok": True, "seeded": n,
-                        "total": con.execute("SELECT COUNT(*) FROM maint_sample").fetchone()[0]})
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/rules/<int:rid>/matches")
-def api_maint_rule_matches(rid):
-    """列出一条规则实际匹配到的供应商写法（去重 + 行数 + 当前类别）。"""
-    con = maint_engine.con_open()
-    try:
-        return jsonify(maint_engine.rule_matches(con, rid))
-    finally:
-        con.close()
-
-
-@app.route("/api/maint/compile", methods=["POST"])
-def api_maint_compile():
-    """自然语言规则 → 结构化 JSON（预览/编译，不落库）。"""
-    body = request.get_json(force=True, silent=True) or {}
-    text = (body.get("text") or "").strip()
-    board = (body.get("board") or "").strip()
-    if not text:
-        return jsonify({"ok": False, "error": "请输入自然语言规则"})
-    rule, err = maint_engine.compile_nl_rule(text, board=board or None)
-    if err:
-        return jsonify({"ok": False, "error": err})
-    return jsonify({"ok": True, "rule": rule,
-                    "desc": maint_engine.describe_rule(rule)})
-
-
-@app.route("/api/maint/add-category", methods=["POST"])
-def api_maint_add_category():
-    """新增业务类别：在 dim_fc_category 加 业务类别N + 匹配度N 两列。"""
-    con = get_con()
-    try:
-        name = maint_engine.add_category(con)
-        return jsonify({"ok": True, "name": name,
-                        "categories": maint_engine.categories_of(con)})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
-    finally:
-        con.close()
 
 
 # ---------------------------------------------------------------------------
@@ -954,7 +770,9 @@ def api_dash_rebuild():
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         proc = subprocess.run(
             [sys.executable, "dash_build.py"], cwd=_APP_DIR, env=env, timeout=300,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         out = (proc.stdout or b"").decode("utf-8", "replace")
         if proc.returncode != 0:
             return jsonify({"ok": False,
@@ -1045,7 +863,7 @@ def api_schema(table):
 #   连带清理：映射关系、模型布局、质量规则、指向该表的聚合任务、独立维度表登记。
 # ---------------------------------------------------------------------------
 _META_TABLES = {"map_config", "agg_task", "imported_table", "map_layout",
-                "quality_rules", "transform_query"}
+                "quality_rules", "transform_query", "fc_rule", "fc_legal_value"}
 
 
 def _db_backup(tag, keep=5):
@@ -1254,6 +1072,29 @@ def _is_num_type(t):
     return (t or "").upper().split("(")[0].strip() in _NUM_TYPES
 
 
+# 默认排序用哪个日期列：优先业务主时间（提交日期），避开到期日/起止日这类区间端点。
+_DATE_PREFER = ("提交日期", "Date", "创建日期", "申请日期")
+_DATE_SKIP = ("到期", "结束", "开始", "失效", "Expiry", "End", "Start")
+
+
+def _default_date_col(cols):
+    """挑出「这张表默认按哪一列日期降序」的列名；没有日期列返回空串。
+
+    用户要求：所有带日期的表默认按日期降序，不要露出 SQLite 的物理插入顺序。
+    """
+    for c in _DATE_PREFER:
+        if c in cols:
+            return c
+    for c in cols:
+        if ("日期" in c or "Date" in c) and not any(k in c for k in _DATE_SKIP):
+            return c
+    for c in cols:
+        low = str(c).lower()
+        if "时间" in c or low.endswith("_at"):
+            return c
+    return ""
+
+
 def _like_esc(v):
     """转义 LIKE 通配符。
 
@@ -1370,11 +1211,20 @@ def api_rows(table):
         total = con.execute(f"SELECT COUNT(*) FROM {db.qid(table)}{where}", params).fetchone()[0]
 
         order_sql = ""
+        eff_sort, eff_order = "", ""
         if sort and sort in cols:
             # 数值列必须按数值排，否则 '¥9,362.05' 会按字典序排在 '¥30,000.00' 前面
             sort_expr = (tf.num_expr(db.qid(sort)) if _is_num_type(coltype.get(sort))
                          else db.qid(sort))
-            order_sql = f" ORDER BY {sort_expr} {'DESC' if order == 'desc' else 'ASC'}"
+            eff_order = "desc" if order == "desc" else "asc"
+            order_sql = f" ORDER BY {sort_expr} {'DESC' if eff_order == 'desc' else 'ASC'}"
+            eff_sort = sort
+        else:
+            # 未指定排序：带日期的表默认按日期降序，避免首屏是物理插入顺序
+            dcol = _default_date_col(cols)
+            if dcol:
+                order_sql = f" ORDER BY {db.qid(dcol)} DESC"
+                eff_sort, eff_order = dcol, "desc"
 
         offset = (page - 1) * size
         sql = f"SELECT * FROM {db.qid(table)}{where}{order_sql} LIMIT ? OFFSET ?"
@@ -1413,7 +1263,8 @@ def api_rows(table):
         return jsonify({"error": str(e)}), 500
     con.close()
     return jsonify({"rows": rows, "total": total, "page": page, "size": size,
-                    "columns": cols, "aggregates": aggregates})
+                    "columns": cols, "aggregates": aggregates,
+                    "sort": eff_sort, "order": eff_order})
 
 
 # ---------------------------------------------------------------------------
@@ -1662,7 +1513,7 @@ def api_update(table, pk):
     except sqlite3.Error as e:
         con.close()
         return jsonify({"ok": False, "error": str(e)}), 400
-    # 业务分类表手动改任一类别字段 → 该行入训练集，改动类别匹配度标「手动」
+    # 业务分类表手动改任一类别字段 → 该类别匹配度标「手动」（不再写训练样本）
     auto_note = None
     _CAT_COLS = ("业务子类别", "保险类别", "是否内部采购", "是否厂家采购", "业务类别")
     _is_cat = lambda k: (str(k) in _CAT_COLS or
@@ -1670,25 +1521,16 @@ def api_update(table, pk):
                           str(k)[len("业务子类别"):].isdigit()))
     if table == "dim_fc_category" and any(_is_cat(k) for k in keys):
         try:
-            fcols = [r["name"] for r in con.execute('PRAGMA table_info(dim_fc_category)').fetchall()]
-            catcols = [c for c in fcols if _is_cat(c)]
             row = con.execute(
-                'SELECT "prpo单号",%s FROM dim_fc_category WHERE "id"=?'
-                % ",".join('"%s"' % c for c in catcols), (pk,)).fetchone()
+                'SELECT "prpo单号" FROM dim_fc_category WHERE "id"=?', (pk,)).fetchone()
             if row:
-                cats = {c: (row[c] or "").strip() for c in catcols}
                 changed = [k for k in keys if _is_cat(k)]   # 只标记本次实际改动的类别
-                cat1 = cats.get("业务子类别", "")
-                cat2 = cats.get("保险类别", "")
-                if any(str(cats.get(k, "")) for k in catcols):
-                    ok, msg = maint_engine.save_sample(
-                        con, row["prpo单号"], cat1, cat2, source="manual",
-                        cats=cats, changed=changed)
-                    auto_note = msg if ok else ("未入训练样本：" + msg)
-                else:
-                    auto_note = "类别全空，未入训练集"
+                cats = {k: str(keys.get(k) or "").strip() for k in changed}
+                ok, msg = maint_engine.set_manual_categories(
+                    con, row["prpo单号"], cats, changed=changed)
+                auto_note = msg if ok else ("未标注：" + msg)
         except Exception as e:
-            auto_note = "训练样本写入跳过：" + str(e)
+            auto_note = "手动标注跳过：" + str(e)
     con.close()
     if auto_note:
         return jsonify({"ok": True, "auto_note": auto_note})
@@ -1819,7 +1661,7 @@ def _import_steps(table, data, filename, mode, fields, add_missing):
                 updated = _apply_conflicts(con, table, rep, plan, mode, fields)
             con.commit()
 
-            # 自动维护：新建 PRPO 行按规则+训练样本补业务类别（增量，失败不阻断导入）
+            # 新单号补入 FC 表：只补来源字段，类别留空等按规则匹配（失败不阻断导入）
             auto_note = None
             if table == "fct_prpo":
                 try:
@@ -1830,10 +1672,9 @@ def _import_steps(table, data, filename, mode, fields, add_missing):
                     if new_nos:
                         mr = maint_engine.sync_new_fc_rows(
                             con, new_nos, trigger="单表导入:%s" % table)
-                        auto_note = "FC新行 %d，补类别 %d，类别2校正 %d" % (
-                            mr.get("inserted", 0), mr.get("maintained", 0), mr.get("cat2_fixed", 0))
+                        auto_note = "FC 新增单号 %d 行（类别留空，待按规则匹配）" % mr.get("inserted", 0)
                 except Exception as e:
-                    auto_note = "自动维护跳过：" + str(e)
+                    auto_note = "FC 补行跳过：" + str(e)
 
             yield _prog(92, "检查映射与类型提示")
             # 导入后提醒：聚合表有哪些取值还没映射；历史类型转换有没有转不出来的行
@@ -2264,7 +2105,7 @@ def _batch_import_steps(path, tables, mode, fields):
                     if mode in ("overwrite", "fields") and plan["conflict"]:
                         updated = _apply_conflicts(con, table, rep, plan, mode, fields)
                     con.commit()
-                    # 自动维护：PRPO 新行按规则+样本补业务类别（失败不阻断导入）
+                    # 新单号补入 FC 表：只补来源字段，类别留空等按规则匹配（失败不阻断导入）
                     auto_note = None
                     if table == "fct_prpo" and plan["new"]:
                         try:
@@ -2275,10 +2116,9 @@ def _batch_import_steps(path, tables, mode, fields):
                             if new_nos:
                                 mr = maint_engine.sync_new_fc_rows(
                                     con, new_nos, trigger="批量导入:%s" % table)
-                                auto_note = "FC新行 %d，补类别 %d，类别2校正 %d" % (
-                                    mr.get("inserted", 0), mr.get("maintained", 0), mr.get("cat2_fixed", 0))
+                                auto_note = "FC 新增单号 %d 行（类别留空，待按规则匹配）" % mr.get("inserted", 0)
                         except Exception as e:
-                            auto_note = "自动维护跳过：" + str(e)
+                            auto_note = "FC 补行跳过：" + str(e)
                     c = rep["counts"]
                     results.append({
                         "table": table, "ok": True, "inserted": inserted,

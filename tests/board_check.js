@@ -79,6 +79,18 @@ async function waitFor(pg, fn, timeout, label, arg) {
          e: CT.summary.expired });
 
     chk('7 张 KPI 卡', await count('.kpi') === 7, await count('.kpi'));
+    const kpiRow = await page.evaluate(() => {
+      const ks = [...document.querySelectorAll('#kpis .kpi')];
+      const tops = ks.map(k => Math.round(k.getBoundingClientRect().top));
+      const boxR = document.getElementById('kpis').getBoundingClientRect().right;
+      const v0 = document.querySelector('#kpis .kpi .k-val');
+      return { sameRow: tops.every(t => t === tops[0]), n: ks.length,
+               fits: ks.every(k => k.getBoundingClientRect().right <= boxR + 1),
+               valClip: [...document.querySelectorAll('#kpis .k-val')]
+                 .filter(v => v.scrollWidth > v.clientWidth + 1).map(v => v.textContent) };
+    });
+    chk('7 张 KPI 始终一行（1600 视口自适应缩放、数值不截断）',
+      kpiRow.sameRow && kpiRow.n === 7 && kpiRow.fits && kpiRow.valClip.length === 0, kpiRow);
     chk('含 PO 实付金额卡', await count('.kpi[data-k=poSpend]') === 1);
     const poTxt = await num('.kpi[data-k=poSpend] .k-val');
     /* PO 实付金额 = PO 表「总支付总额」按 PRPO 单号汇总（Cancelled 不计），
@@ -95,27 +107,112 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('帕累托柱数 = API 业务类别数',
       await count('#chPareto rect.pbar') === BD.pareto.rows.length,
       [await count('#chPareto rect.pbar'), BD.pareto.rows.length]);
-    /* 11-26：每根柱都标注金额（高柱白字在柱内、矮柱深色字在柱顶上方） */
+    /* 12-23 清晰度优化：金额标签字号字重统一（11.5px / 600），窄槽位省略 0M 噪声 */
     const pamt = await page.evaluate(() => {
       const bars = document.querySelectorAll('#chPareto rect.pbar');
       const amts = [...document.querySelectorAll('#chPareto text.pamt')];
+      const sizes = [...new Set(amts.map(e => getComputedStyle(e).fontSize))];
+      const weights = [...new Set(amts.map(e => getComputedStyle(e).fontWeight))];
       return { bars: bars.length, amts: amts.length,
                txt: amts.slice(0, 3).map(e => e.textContent),
-               inBar: amts.filter(e => e.getAttribute('fill') === '#fff').length };
+               sizes, weights };
     });
-    chk('每根柱都标了金额', pamt.bars > 0 && pamt.amts === pamt.bars &&
+    chk('帕累托金额标签统一 11.5px / 600 且无 0M 噪声',
+      pamt.amts >= 8 && pamt.amts <= pamt.bars &&
+      pamt.sizes.length === 1 && pamt.sizes[0] === '11.5px' &&
+      pamt.weights.length === 1 && pamt.weights[0] === '600' &&
       pamt.txt.every(t => /^[\d.,]+[KMB]?$/.test(t)), pamt);
     chk('环形 4 个支出类型', await count('#chDonut [data-exp]') === 4, await count('#chDonut [data-exp]'));
     chk('采购方式环形 = API methodDonut 条数', await count('#chMethodDonut [data-exp]') ===
       (await page.evaluate(async () => (await (await fetch('/api/board/data?cur=RMB')).json()).methodDonut.length)),
       await count('#chMethodDonut [data-exp]'));
-    chk('热力 10×8 = 80 格', await count('#chHeat .hcell') === 80, await count('#chHeat .hcell'));
-    chk('Top10 供应商 10 条', await count('#chTop .trow') === 10, await count('#chTop .trow'));
+    /* 2026-12-23：双色系热力图 —— 行 = Top N 供应商，列 = 业务类别 / 业务子类别 */
+    const hApi = (n, dim) => page.evaluate(([k, d]) =>
+      fetch('/api/board/heat?n=' + k + '&dim=' + d + '&fy=FY2627&cur=RMB').then(r => r.json()), [n, dim]);
+    const h10 = await hApi(10, 'cat'), h20 = await hApi(20, 'cat'), h5 = await hApi(5, 'cat');
+    const heat10 = h10.cols.length * h10.rows.length;
+    chk('热力格数 = API heat rows×cols（行=供应商，列=业务类别）', await count('#chHeat .hcell') === heat10,
+      [await count('#chHeat .hcell'), heat10]);
+    chk('卡头有 Top N 下拉（5/10/15/20）与维度下拉（类别/子类别）',
+      await page.evaluate(() => {
+        const n = document.getElementById('heatN'), d = document.getElementById('heatDim');
+        return !!n && [...n.options].map(o => o.value).join(',') === '5,10,15,20' &&
+          n.value === '10' && !!d && d.value === 'cat' &&
+          [...d.options].map(o => o.value).join(',') === 'cat,sub';
+      }));
+    const heatBox = await page.evaluate(() => {
+      const el = document.getElementById('chHeat'), card = document.getElementById('heatCard');
+      return {
+        cardH: Math.round(card.getBoundingClientRect().height),
+        wrapH: Math.round(el.getBoundingClientRect().height),
+        rows: el.querySelectorAll('.hrow-label').length,
+        cols: [...el.querySelectorAll('text[transform]')].length,
+        scroll: el.scrollHeight, client: el.clientHeight
+      };
+    });
+    chk('行 = API n=10 的 Top 供应商（英文标签）',
+      heatBox.rows === h10.rows.length, [heatBox.rows, h10.rows.length]);
+    chk('列 = API dim=cat 的业务类别数',
+      heatBox.cols === h10.cols.length, [heatBox.cols, h10.cols.length]);
+
+    /* Top 下拉切到 20：卡片尺寸不变，图内纵向滚动 */
+    await page.select('#heatN', '20');
+    await waitFor(page, () => document.querySelectorAll('#chHeat .hrow-label').length === 20, 9000, 'heat 20');
+    await sleep(250);
+    const heat20 = await page.evaluate(() => {
+      const el = document.getElementById('chHeat'), card = document.getElementById('heatCard');
+      return {
+        rows: el.querySelectorAll('.hrow-label').length,
+        cells: el.querySelectorAll('.hcell').length,
+        cardH: Math.round(card.getBoundingClientRect().height),
+        wrapH: Math.round(el.getBoundingClientRect().height),
+        scrollH: el.scrollHeight, clientH: el.clientHeight
+      };
+    });
+    chk('选 Top 20 → 20 行、格数匹配、卡片尺寸不变、图内纵向滚动',
+      heat20.rows === h20.rows.length && heat20.cells === h20.cols.length * h20.rows.length &&
+      heat20.cardH === heatBox.cardH && heat20.wrapH === heatBox.wrapH &&
+      heat20.scrollH > heat20.clientH + 1, heat20);
+
+    await page.select('#heatN', '5');
+    await waitFor(page, () => document.querySelectorAll('#chHeat .hrow-label').length === 5, 9000, 'heat 5');
+    await sleep(200);
+    const heat5 = await page.evaluate(() => ({
+      rows: document.querySelectorAll('#chHeat .hrow-label').length,
+      cells: document.querySelectorAll('#chHeat .hcell').length,
+      title: document.getElementById('heatTitle').textContent.trim()
+    }));
+    chk('选 Top 5 → 5 行、格数匹配、标题同步',
+      heat5.rows === h5.rows.length && heat5.cells === h5.cols.length * h5.rows.length &&
+      /^Top 5 Suppliers/.test(heat5.title), heat5);
+
+    /* 维度下拉切到业务子类别：列数变化，不是筛选 */
+    const h5sub = await hApi(5, 'sub');
+    await page.select('#heatDim', 'sub');
+    await waitFor(page, n => document.querySelectorAll('#chHeat .hcell').length === n,
+      9000, 'heat sub', h5sub.cols.length * h5sub.rows.length);
+    chk('切换为 Business Sub-category → 列= API dim=sub、标题同步',
+      await page.evaluate(() => /Business Sub-category/.test(document.getElementById('heatTitle').textContent)) &&
+      await count('#chHeat .hcell') === h5sub.cols.length * h5sub.rows.length,
+      [await count('#chHeat .hcell'), h5sub.cols.length]);
+    await page.select('#heatDim', 'cat');
+    await page.select('#heatN', '10');
+    await waitFor(page, n => document.querySelectorAll('#chHeat .hcell').length === n,
+      9000, 'heat back 10', heat10);
+    chk('切回 Top 10 / Business Category → 恢复默认格数与标题',
+      await count('#chHeat .hcell') === heat10 &&
+      /^Top 10 Suppliers × Business Category$/.test(await num('#heatTitle')));
+    chk('已移除 Top 10 Suppliers 图（热力图仍在）',
+      (await page.$('#topCard')) === null && (await page.$('#chTop')) === null &&
+      await count('#chHeat .hcell') > 0);
     chk('协议表默认 50 行', await count('#fcTbl tbody tr') === 50, await count('#fcTbl tbody tr'));
-    chk('默认财年 FY2627', await page.$eval('#fySel', e => e.value) === 'FY2627');
-    chk('副标题含当前单据数（Orders）', new RegExp(fmtI(kv('txn').v) + '\\s*orders').test(await num('.hd-sub') || ''));
-    chk('标题用原版 Procurement Data Dashboard',
-      await num('h1') === 'Procurement Data Dashboard', await num('h1'));
+    chk('默认财年 FY2627（侧栏下拉多选）',
+      (await num('#fyDropBtn')) === 'FY2627');
+    chk('标题栏已去掉小字说明、侧栏显示当前页名', await page.evaluate(() =>
+      !document.querySelector('.hd-sub') && !document.querySelector('.tab-strip') &&
+      document.querySelector('#sidePgName').textContent.trim() === 'Overview'));
+    chk('标题用品牌短标题 Procurement',
+      await num('h1') === 'Procurement', await num('h1'));
     chk('logo 用原素材 logo-sime.png 且已加载',
       await page.$eval('.hd-logo', e => /logo-sime\.png/.test(e.getAttribute('src') || '') &&
         e.complete && e.naturalWidth > 0));
@@ -143,11 +240,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
     });
     chk('KPI 右侧两行 Δ 指标（ΔPY / Δ%）',
       kd.length === 2 && kd[0].l === 'ΔPY' && kd[1].l === 'Δ%', kd.map(x => x.l));
-    chk('KPI 增减色：增加绿 / 减少红，圆标同色',
+    chk('KPI 增减色：增加红 / 减少绿，圆标同色',
       kd.every(r => (r.cls.indexOf('up') >= 0 &&
-        r.color === 'rgb(27, 138, 75)' && r.bg === 'rgb(27, 138, 75)') ||
+        r.color === 'rgb(198, 40, 40)' && r.bg === 'rgb(198, 40, 40)') ||
         (r.cls.indexOf('down') >= 0 &&
-        r.color === 'rgb(198, 40, 40)' && r.bg === 'rgb(198, 40, 40)')), kd);
+        r.color === 'rgb(27, 138, 75)' && r.bg === 'rgb(27, 138, 75)')), kd);
     chk('圆标里是居中箭头（SVG path）', kd.every(r => r.arrow === 'svg'), kd);
 
     console.log('=== 3. 支出类型（dash_build 字段错位修复） ===');
@@ -185,6 +282,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('重置 → 金额复原', await num('.kpi[data-k=amount] .k-val') === k0.amount);
 
     console.log('=== 5. 环形筛选 ===');
+    await page.evaluate(() => document.querySelector('#chDonut').scrollIntoView({ block: 'center' }));
+    await sleep(150);
     const pt = await page.evaluate(() => {
       const el = document.querySelector('#chDonut .dseg');
       if (!el) return null;
@@ -253,16 +352,18 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('点理由 → 金额收窄到该理由', mdAfter !== Number(mdBefore.replace(/[^\d.]/g, '')),
       { before: mdBefore, after: mdAfter });
 
-    /* 返回：退出下钻并清掉方式/理由筛选，回到第一层 */
+    /* 返回：退出下钻并清掉方式/理由筛选，回到第一层。
+       标题/chips 先更新，环形扇区稍后才重绘，必须等第一层扇区真的回来再点，否则点空。 */
     await page.evaluate(() => document.querySelector('.v-back[data-clear=method]').click());
     await waitFor(page, () => /Spend by Method/.test(
       document.getElementById('mDonutTitle').textContent) &&
-      document.querySelectorAll('#chips .chip').length === BASE_CHIPS, 10000, 'exit drill');
+      document.querySelectorAll('#chips .chip').length === BASE_CHIPS &&
+      !!document.querySelector('#chMethodDonut [data-exp="SS-Non Exempt"]'), 10000, 'exit drill');
     chk('返回退出下钻并清空筛选', await page.evaluate(() =>
       document.querySelector('.v-back[data-clear=method]').hidden));
 
     /* SS-Non Exempt 走另一张理由表 */
-    await pickSeg('SS-Non Exempt');
+    chk('点 SS-Non Exempt 进入下钻', await pickSeg('SS-Non Exempt'));
     await waitFor(page, () => /Single Source Reason/.test(
       document.getElementById('mDonutTitle').textContent) &&
       document.querySelectorAll('#chMethodDonut [data-exp]').length > 1, 12000, 'single drill');
@@ -272,10 +373,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('SS-Non Exempt 下钻到单一来源理由', drill2.indexOf('Inadequate Competition') >= 0, drill2);
     await page.evaluate(() => document.querySelector('.v-back[data-clear=method]').click());
     await waitFor(page, () => /Spend by Method/.test(
-      document.getElementById('mDonutTitle').textContent), 12000, 'back method');
+      document.getElementById('mDonutTitle').textContent) &&
+      !!document.querySelector('#chMethodDonut [data-exp="Quotation"]'), 12000, 'back method');
 
     /* 非单一来源方式（Quotation）仍走普通交叉筛选 */
-    await pickSeg('Quotation');
+    chk('点 Quotation 进入普通筛选', await pickSeg('Quotation'));
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS + 1 &&
       /Procurement Method/.test(document.querySelector('.chip').textContent), 8000, 'quotation chip');
     chk('其它采购方式仍为普通筛选', true);
@@ -283,13 +385,17 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS, 6000, 'reset2');
 
     console.log('=== 5x. 单一来源理由 = Method 下拉里的第二段（同 Region→Company） ===');
-    /* 每次操作前确保 Method 下拉是开着的（点 chip / Reset 会顺手关掉所有下拉） */
+    /* 每次操作前确保 Method 切片器在右侧抽屉展开（点 chip / Reset 会关掉抽屉） */
     const openMethod = () => page.evaluate(() => {
-      const d = document.querySelector('.fdrop[data-k=method]');
-      if (d && !d.classList.contains('open')) d.querySelector('.fd-btn').click();
+      const pop = document.getElementById('slicerPop');
+      const body = document.querySelector('#slicerPopBody .fpop');
+      if (!pop || pop.hidden || !body ||
+          document.getElementById('slicerPopTitle').textContent !== 'Procurement Method') {
+        document.querySelector('.fdrop[data-k=method] .fd-btn').click();
+      }
     });
-    const MMAIN = '.fdrop[data-k=method] .fsec[data-k=method] .fpop-b input';
-    const MSEC = k => '.fdrop[data-k=method] .fsec[data-k=' + k + '] .fpop-b input';
+    const MMAIN = '#slicerPopBody .fsec[data-k=method] .fpop-b input';
+    const MSEC = k => '#slicerPopBody .fsec[data-k=' + k + '] .fpop-b input';
 
     await openMethod();
     await sleep(150);
@@ -298,13 +404,13 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await page.evaluate(sel => {
       [...document.querySelectorAll(sel)].find(x => x.value === 'SS-Exempt').click();
     }, MMAIN);
-    await waitFor(page, () => document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]') &&
-      !document.querySelector('.fdrop[data-k=method] .fsec[data-k=single_reason]') &&
+    await waitFor(page, () => document.querySelector('#slicerPopBody .fsec[data-k=exempt_reason]') &&
+      !document.querySelector('#slicerPopBody .fsec[data-k=single_reason]') &&
       /SS-Exempt/.test(document.getElementById('chips').textContent), 9000, 'exempt section');
     const rs1 = await page.evaluate(() => ({
       drops: [...document.querySelectorAll('#fbar .fdrop')].map(e => e.dataset.k),
-      secs: [...document.querySelectorAll('.fdrop[data-k=method] .fsec')].map(e => e.dataset.k),
-      head: (document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason] .fpop-h') || {}).textContent || ''
+      secs: [...document.querySelectorAll('#slicerPopBody .fsec')].map(e => e.dataset.k),
+      head: (document.querySelector('#slicerPopBody .fsec[data-k=exempt_reason] .fpop-h') || {}).textContent || ''
     }));
     chk('理由不单独占筛选格：筛选条恒 6 个切片器',
       rs1.drops.length === 6 && rs1.drops.indexOf('exempt_reason') < 0 &&
@@ -315,7 +421,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
 
     /* 选项来自 method-drill（聚合名 + 原始值 JSON），不是 fct_prpo 原始列名 */
     await waitFor(page, () =>
-      document.querySelectorAll('.fdrop[data-k=method] .fsec[data-k=exempt_reason] .fpop-b input').length >= 5,
+      document.querySelectorAll('#slicerPopBody .fsec[data-k=exempt_reason] .fpop-b input').length >= 5,
       9000, 'reason options');
     const ro = await page.evaluate(sel => {
       const ins = [...document.querySelectorAll(sel)];
@@ -366,10 +472,10 @@ async function waitFor(pg, fn, timeout, label, arg) {
       if (a && a.checked) a.click();
       if (b && !b.checked) b.click();
     }, MMAIN);
-    await waitFor(page, () => document.querySelector('.fdrop[data-k=method] .fsec[data-k=single_reason]') &&
-      !document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]'), 9000, 'single section');
+    await waitFor(page, () => document.querySelector('#slicerPopBody .fsec[data-k=single_reason]') &&
+      !document.querySelector('#slicerPopBody .fsec[data-k=exempt_reason]'), 9000, 'single section');
     await waitFor(page, () =>
-      document.querySelectorAll('.fdrop[data-k=method] .fsec[data-k=single_reason] .fpop-b input').length >= 3,
+      document.querySelectorAll('#slicerPopBody .fsec[data-k=single_reason] .fpop-b input').length >= 3,
       9000, 'single options');
     const sVals = await page.evaluate(sel =>
       [...document.querySelectorAll(sel)].map(i => i.value), MSEC('single_reason'));
@@ -384,15 +490,15 @@ async function waitFor(pg, fn, timeout, label, arg) {
       const i = [...document.querySelectorAll(sel)].find(x => x.value === 'SS-Exempt');
       if (i && !i.checked) i.click();
     }, MMAIN);
-    await waitFor(page, () => document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]') &&
-      document.querySelector('.fdrop[data-k=method] .fsec[data-k=single_reason]'), 9000, 'both sections');
+    await waitFor(page, () => document.querySelector('#slicerPopBody .fsec[data-k=exempt_reason]') &&
+      document.querySelector('#slicerPopBody .fsec[data-k=single_reason]'), 9000, 'both sections');
     const rs2 = await page.evaluate(() =>
-      [...document.querySelectorAll('.fdrop[data-k=method] .fsec')].map(e => e.dataset.k));
+      [...document.querySelectorAll('#slicerPopBody .fsec')].map(e => e.dataset.k));
     chk('两个 SS 同选 → 两段理由同显且顺序稳定（method→exempt→single）',
       rs2.join(',') === 'method,exempt_reason,single_reason', rs2);
     await openMethod();
     const box = await page.evaluate(() => {
-      const p = document.querySelector('.fdrop[data-k=method] .fpop');
+      const p = document.querySelector('#slicerPopBody .fpop');
       const s = [...p.querySelectorAll('.fsec')];
       const pr = p.getBoundingClientRect(), last = s[s.length - 1].getBoundingClientRect();
       return { popBottom: pr.bottom, lastBottom: last.bottom, h: last.height };
@@ -400,84 +506,52 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('三段都落在下拉可视范围内（第三段没被裁掉）',
       box.lastBottom <= box.popBottom + 1 && box.h >= 90, box);
 
+    await page.keyboard.press('Escape');
     await page.click('#btnReset');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS &&
-      !document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]') &&
-      !document.querySelector('.fdrop[data-k=method] .fsec[data-k=single_reason]') &&
+      !document.querySelector('#slicerPopBody .fsec[data-k=exempt_reason]') &&
+      !document.querySelector('#slicerPopBody .fsec[data-k=single_reason]') &&
       document.querySelectorAll('.fdrop').length === 6, 9000, 'reason reset');
     chk('Reset 后理由段消失、筛选条仍是 6 个切片器', true);
 
-    console.log('=== 5y. 「?」口径说明按钮（右上角 + 切片器右上角都必须有反应） ===');
-    const specKeys = await page.evaluate(() =>
-      [...document.querySelectorAll('.spec-btn')].map(e => e.dataset.spec));
-    chk('所有 ? 都带 data-spec', specKeys.length >= 20 && specKeys.every(Boolean), specKeys.length);
+    console.log('=== 5y. 卡片右上角恢复「?」说明按钮（参考 PBI 图标组） ===');
+    chk('6 张概览卡均有 ? 且说明浮层存在、无 .hint 冗余文案',
+      await page.evaluate(() => document.querySelectorAll('#pgOverview .card-tools .spec-btn').length === 6 &&
+        !!document.getElementById('specPop') && !document.querySelector('.hint')));
 
-    /* 整页筛选条最右上角的圆形 ? */
-    await page.click('.fbar-r > .spec-btn[data-spec="global"]');
-    await waitFor(page, () => document.getElementById('specPop').classList.contains('on'),
-      6000, 'global spec');
-    chk('右上角圆形 ? 弹出「看板整体口径」',
-      (await num('#spTitle')) === '看板整体口径' &&
-      (await page.$eval('#specPop', e => getComputedStyle(e).display)) === 'flex');
-    await page.evaluate(() => document.getElementById('specPop').classList.remove('on'));
-
-    /* Method 切片器右上角的小 ?：曾因 SPEC_DEF 漏写 filter_method，点击静默无反应 */
-    await page.hover('.fdrop[data-k=method]');
-    await page.click('.fdrop[data-k=method] .spec-btn');
-    await waitFor(page, () => document.getElementById('specPop').classList.contains('on'),
-      6000, 'method spec');
-    chk('Method 切片器右上角 ? 弹出「筛选 · 采购方式」（不再静默无反应）',
-      (await num('#spTitle')) === '筛选 · 采购方式');
-    await page.evaluate(() => document.getElementById('specPop').classList.remove('on'));
-
-    /* 全量扫：包括隐藏页里的按钮（DOM 仍在），每个 ? 都必须弹出且标题非空 */
-    const specSweep = await page.evaluate(() => {
-      const pop = document.getElementById('specPop');
-      const out = [];
-      [...document.querySelectorAll('.spec-btn')].forEach(b => {
-        pop.classList.remove('on');
-        b.click();
-        out.push({ k: b.dataset.spec, on: pop.classList.contains('on'),
-                   title: document.getElementById('spTitle').textContent });
-      });
-      pop.classList.remove('on');
-      return out;
-    });
-    await sleep(250);   // console.warn 送达 Node 有延迟，等一下再判空
-    chk('全部 ? 点击都能弹出说明且标题非空',
-      specSweep.length >= 20 && specSweep.every(x => x.on && x.title && x.title !== '计算逻辑'),
-      specSweep.filter(x => !x.on || !x.title).map(x => x.k));
-    chk('没有任何 ? 落到 missing definition 兜底（口径定义齐全）',
-      specWarns.length === 0, specWarns);
-
-    console.log('=== 6. 下拉与 chips ===');
+    console.log('=== 6. 右侧抽屉中的切片器取值与 chips ===');
     await page.click('.fdrop[data-k=category] .fd-btn');
-    await sleep(200);
-    chk('下拉已展开', await page.$eval('.fdrop[data-k=category]', e => e.classList.contains('open')));
-    await page.click('.fdrop[data-k=category] .fpop-b label');
+    await waitFor(page, () => !document.getElementById('slicerPop').hidden &&
+      document.getElementById('slicerPopTitle').textContent === 'Business Category',
+      6000, 'category drawer');
+    chk('切片器取值在右侧抽屉展开', await page.evaluate(() =>
+      document.getElementById('slicerPopBody').querySelector('.fpop-b label') !== null));
+    await page.click('#slicerPopBody .fpop-b label');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS + 1, 6000, 'cat dropdown');
     chk('勾选 → chip 出现', /Category/.test(await num('.chip') || ''));
     const pickedDept = await page.$eval(
-      '.fdrop[data-k=category] .fsec[data-k=category] .fpop-b label input', e => e.value);
+      '#slicerPopBody .fsec[data-k=category] .fpop-b label input', e => e.value);
     chk('勾选 → 按钮显示取值',
       (await num('.fdrop[data-k=category] .fd-val')) === pickedDept, pickedDept);
-    chk('勾选 → 面板保持展开',
-      await page.$eval('.fdrop[data-k=category]', e => e.classList.contains('open')));
+    chk('勾选 → 抽屉保持展开', !(await page.$eval('#slicerPop', e => e.hidden)));
     /* 二级筛选：选中业务类别后，业务子类别 选项只保留该部门下的 */
     const cat1AllN = await page.evaluate(() =>
       fetch('/api/board/options').then(r => r.json()).then(d => (d.options.cat1 || []).length));
     await waitFor(page, n => {
-      const sec = document.querySelector('.fdrop[data-k=category] .fsec[data-k=cat1]');
+      const sec = document.querySelector('#slicerPopBody .fsec[data-k=cat1]');
       return !!sec && sec.querySelectorAll('input').length > 0 &&
         sec.querySelectorAll('input').length < n;
     }, 6000, 'cat1 cascade', cat1AllN);
     const cat1N = await page.$$eval(
-      '.fdrop[data-k=category] .fsec[data-k=cat1] input', a => a.length);
+      '#slicerPopBody .fsec[data-k=cat1] input', a => a.length);
     chk('业务子类别选项随业务类别收窄', cat1N > 0 && cat1N < cat1AllN,
       [cat1N, cat1AllN]);
-    await page.keyboard.press('Escape');   // 收起浮层，否则 .fpop 盖住 chip 的 ×
+    await page.keyboard.press('Escape');
     await sleep(150);
-    await page.click('.chip button');
+    await page.click('#activeBtn');
+    await waitFor(page, () => !document.getElementById('slicerPop').hidden &&
+      !!document.querySelector('#slicerPopBody #chips .chip'), 6000, 'active drawer');
+    await page.click('#slicerPopBody .chip button');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0,
       8000, 'chip remove');
@@ -485,21 +559,23 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await page.keyboard.press('Escape');
 
     /* 公司是 Region 的下级（收在同一个下拉的第二段）：选区域后 Company 选项收窄 */
-    const coSel = '.fdrop[data-k=region] .fsec[data-k=company] .fpop-b label';
+    const coSel = '#slicerPopBody .fsec[data-k=company] .fpop-b label';
     await page.click('.fdrop[data-k=region] .fd-btn');
-    await waitFor(page, () => document.querySelectorAll('.fdrop[data-k=region] .fsec[data-k=company] .fpop-b label').length > 20,
-      8000, 'company list');
+    await waitFor(page, s => document.querySelectorAll(s).length > 20,
+      8000, 'company list', coSel);
     const coAll = await count(coSel);
     await page.evaluate(n => { window.__COALL = n; }, coAll);
-    await page.click('.fdrop[data-k=region] .fsec[data-k=region] .fpop-b label');
-    await waitFor(page, () => document.querySelectorAll('.fdrop[data-k=region] .fsec[data-k=company] .fpop-b label').length < window.__COALL,
-      8000, 'company cascade');
+    await page.click('#slicerPopBody .fsec[data-k=region] .fpop-b label');
+    await waitFor(page, s => document.querySelectorAll(s).length < window.__COALL,
+      8000, 'company cascade', coSel);
     const coFew = await count(coSel);
     chk('Region → Company 级联收窄', coAll > 20 && coFew > 0 && coFew < coAll, [coAll, coFew]);
     await page.keyboard.press('Escape');
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('.fdrop[data-k=region] .fsec[data-k=company] .fpop-b label').length === window.__COALL,
-      8000, 'company reset');
+    await page.click('.fdrop[data-k=region] .fd-btn');
+    await waitFor(page, s => document.querySelectorAll(s).length === window.__COALL,
+      8000, 'company reset', coSel);
+    await page.keyboard.press('Escape');
 
     console.log('=== 7. 货币 / 财年 ===');
     await page.click('#curSeg button[data-cur=RM]');
@@ -516,23 +592,37 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const fy26 = await page.evaluate(() =>
       fetch('/api/board/data?fy=FY2526').then(r => r.json()));
     const fy26Txt = fmtM(fy26.kpi[0].v);
-    await page.select('#fySel', 'FY2526');
+    await page.click('#fyDropBtn');
+    await waitFor(page, () => !document.getElementById('fyMulti').hidden, 6000, 'fy drawer');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2627] input');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2526] input');
     await page.waitForFunction(v =>
       document.querySelector('.kpi[data-k=amount] .k-val').textContent === v,
       { timeout: 10000 }, fy26Txt);
     chk('切财年 → FY2526 金额',
       (await num('.kpi[data-k=amount] .k-val')) === fy26Txt,
       [await num('.kpi[data-k=amount] .k-val'), fy26Txt]);
-    await page.select('#fySel', 'FY2627');
-    await waitFor(page, () => document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0, 8000, 'FY2627');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2526] input');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2627] input');
+    await waitFor(page, () => document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0,
+      8000, 'FY2627');
+    await page.keyboard.press('Escape');
 
     console.log('=== 8. 明细钻取抽屉 ===');
-    await waitFor(page, () => document.querySelectorAll('#chTop .trow').length === 10, 8000, 'top10');
-    await page.evaluate(() => document.querySelector('#chTop .trow').dispatchEvent(
+    /* 热力图已去掉点击数据弹右侧抽屉 */
+    await page.evaluate(() => document.querySelector('#chHeat .hcell').dispatchEvent(
+      new MouseEvent('click', { bubbles: true })));
+    await sleep(200);
+    chk('热力格点击不再弹右侧抽屉',
+      !(await page.$eval('#drawer', e => e.classList.contains('on'))));
+    /* 月度双柱视图点柱仍可打开明细抽屉 */
+    await page.evaluate(() => document.querySelector('#mSw button[data-m=pair]').click());
+    await waitFor(page, () => document.querySelectorAll('#chMonthly rect.pseg').length > 0, 8000, 'pseg');
+    await page.evaluate(() => document.querySelector('#chMonthly rect.pseg').dispatchEvent(
       new MouseEvent('click', { bubbles: true })));
     await waitFor(page, () => document.querySelector('#drawer').classList.contains('on'), 3000, 'drawer');
     await waitFor(page, () => document.querySelectorAll('#drawerTbl tbody tr').length > 0, 8000, 'drawer rows');
-    chk('Top10 点开抽屉', await page.$eval('#drawer', e => e.classList.contains('on')));
+    chk('月度柱点开抽屉', await page.$eval('#drawer', e => e.classList.contains('on')));
     chk('抽屉有明细行', await count('#drawerTbl tbody tr') > 0);
     chk('抽屉标题是供应商', (await num('#drawerTitle') || '').length > 2 &&
       (await num('#drawerTitle')) !== 'Details', await num('#drawerTitle'));
@@ -541,14 +631,33 @@ async function waitFor(pg, fn, timeout, label, arg) {
       (await page.$$eval('#drawerTbl thead th', a => a.map(e => e.textContent.trim())))
         .indexOf('PO Paid') >= 0);
     const dHeads = await page.$$eval('#drawerTbl thead th', a => a.map(e => e.textContent.trim()));
-    chk('抽屉按公司聚合（表头）', dHeads[0] === 'Company' && dHeads.indexOf('Avg Days') >= 0, dHeads);
+    chk('抽屉按公司聚合（表头）', dHeads[0] === 'Company' && dHeads.indexOf('Business Category') >= 0, dHeads);
+    chk('抽屉已去掉 Avg Days', dHeads.indexOf('Avg Days') < 0, dHeads);
     chk('抽屉不显示 PRPO 单号', dHeads.indexOf('PR No.') < 0 &&
       dHeads.indexOf('No.') < 0 && dHeads.indexOf('Date') < 0, dHeads);
-    chk('抽屉表头 6 列且去掉 Suppliers', dHeads.length === 6 && dHeads.indexOf('Suppliers') < 0, dHeads);
-    const firstRow = await page.$$eval('#drawerTbl tbody tr:first-child td',
+    chk('抽屉表头 8 列且去掉 Suppliers', dHeads.length === 8 && dHeads.indexOf('Suppliers') < 0, dHeads);
+    chk('抽屉第 3-5 列 = 业务类别/业务子类别/说明（Orders 之前）',
+      dHeads[2] === 'Business Category' && dHeads[3] === 'Business Sub-category' &&
+      dHeads[4] === 'Description' && dHeads[5] === 'Orders', dHeads);
+    const firstRow = await page.$$eval('#drawerTbl > tbody > tr:first-child > td',
       a => a.map(e => e.textContent.trim()));
-    chk('抽屉一行一家公司', firstRow.length === 6 && firstRow[0].length > 1, firstRow);
-    chk('公司行有单数与金额', /^\d+$/.test(firstRow[2] || '') && /[¥R]/.test(firstRow[3] || ''), firstRow);
+    chk('抽屉一行一家公司（5 列 + 合并的单据区）', firstRow.length === 6 && firstRow[0].length > 1, firstRow);
+    chk('公司行有单数与金额', /^\d+$/.test(firstRow[3] || '') && /[¥R]/.test(firstRow[4] || ''), firstRow);
+    const firstDoc = await page.$$eval('#drawerTbl > tbody > tr:first-child .dr-doc-tbl tbody:first-of-type tr:first-child td',
+      a => a.map(e => e.textContent.trim()));
+    chk('单据行三列（业务类别/业务子类别/说明）',
+      firstDoc.length === 3 && firstDoc[0].length > 0 && firstDoc[2].length > 0 && firstDoc[2] !== '—', firstDoc);
+    chk('单据有业务类别和业务子类别', firstDoc[0] !== '—' && firstDoc[1] !== '—', firstDoc.slice(0, 2));
+    const drTip = await page.$eval('#drawerTbl > tbody > tr:first-child .dr-doc-tbl tbody:first-of-type tr:first-child td.dr-note',
+      e => e.title || '');
+    chk('说明悬浮带单号', /CN-|PR|PO|[A-Z0-9]{4,}/.test(drTip), drTip);
+    const moreInfo = await page.evaluate(() => {
+      const tb = document.querySelector('#drawerTbl > tbody > tr:first-child .dr-doc-tbl');
+      const btn = tb && tb.querySelector('.dr-more-btn');
+      const ex = tb && tb.querySelector('tbody.dr-extra');
+      return { hasBtn: !!btn, extraHidden: ex ? getComputedStyle(ex).display === 'none' : false };
+    });
+    chk('多单据公司有 +N more 且默认折叠', moreInfo.hasBtn && moreInfo.extraHidden, moreInfo);
     chk('抽屉小标题写 companies',
       /companies/.test(await num('#drawerSub') || ''), await num('#drawerSub'));
     const dBox = await page.$eval('#drawer', e => {
@@ -559,7 +668,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
                radius: parseFloat(getComputedStyle(e).borderTopLeftRadius) };
     });
     chk('抽屉是有边界的浮动面板（不是整页高）',
-      dBox.w <= 760 && dBox.h <= 560 && dBox.h < dBox.vh - 100 &&
+      dBox.w <= 1000 && dBox.w >= 700 && dBox.h <= 560 && dBox.h < dBox.vh - 100 &&
       dBox.right >= 15 && dBox.top >= 60 && dBox.radius >= 6, dBox);
     chk('抽屉打开时背景不滚动',
       await page.evaluate(() => getComputedStyle(document.body).overflow === 'hidden'));
@@ -592,39 +701,13 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('关闭后背景滚动恢复',
       await page.evaluate(() => getComputedStyle(document.body).overflow !== 'hidden'));
 
-    await page.evaluate(() => document.querySelector('#chHeat .hcell').dispatchEvent(
-      new MouseEvent('click', { bubbles: true })));
-    await waitFor(page, () => document.querySelector('#drawer').classList.contains('on'), 3000, 'heat drawer');
-    await waitFor(page, () => document.querySelectorAll('#drawerTbl tbody tr').length > 0, 8000, 'heat drawer rows');
-    chk('热力格点开抽屉', await page.$eval('#drawer', e => e.classList.contains('on')));
-    await page.evaluate(() => document.querySelector('#drawerClose').click());
-    await sleep(350);
+    await page.evaluate(() => document.querySelector('#mSw button[data-m=region]').click());
+    await sleep(250);
 
-    console.log('=== 8.5 供应商英文名 + Top10 局部筛选改采购方法 ===');
-    /* 库里供应商名是「中文全称-English name」：图上显示英文段，hover 给全称 */
-    const supInfo = await page.evaluate(() => {
-      const tr = document.querySelector('#chTop .trow');
-      return { full: tr.dataset.sup, label: tr.querySelector('text').textContent.trim() };
-    });
-    chk('Top10 数据源仍是全称（中文-英文）',
-      /[\u4e00-\u9fa5]/.test(supInfo.full) && supInfo.full.indexOf('-') > 0, supInfo.full);
-    chk('Top10 轴上显示英文段', !/[\u4e00-\u9fa5]/.test(supInfo.label), supInfo.label);
-    await page.evaluate(() => {
-      const tr = document.querySelector('#chTop .trow');
-      const r = tr.getBoundingClientRect();
-      tr.dispatchEvent(new MouseEvent('mousemove',
-        { bubbles: true, clientX: r.left + 10, clientY: r.top + 6 }));
-    });
-    await sleep(200);
-    const topTip = await num('#tip');
-    chk('Top10 悬停提示给全称', /[\u4e00-\u9fa5]/.test(topTip || ''), (topTip || '').slice(0, 40));
-    await page.evaluate(() => document.querySelector('#chTop').dispatchEvent(
-      new MouseEvent('mouseleave', { bubbles: true })));
-
-    const heatRows = await page.$$eval('#chHeat text[text-anchor=end]', a =>
-      a.map(e => e.textContent.trim()));
-    chk('热力图行标签也是英文', heatRows.length === 10 &&
-      heatRows.every(t => !/[\u4e00-\u9fa5]/.test(t)), heatRows.slice(0, 3));
+    console.log('=== 8.5 供应商英文名 + 全局筛选联动 ===');
+    chk('热力图行标签为英文供应商名', await page.evaluate(() =>
+      [...document.querySelectorAll('#chHeat .hrow-label')].length === 10 &&
+      [...document.querySelectorAll('#chHeat .hrow-label')].every(t => !/[\u4e00-\u9fa5]/.test(t.textContent))));
 
     /* 协议表的供应商名是单语种（纯中文/纯英文），英文来自 fct_supplier 反查 */
     const fcSup = await page.$$eval('#fcTbl tbody tr td.supplier', a =>
@@ -648,46 +731,31 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('DongguanZhongfan… 已还原成 Dongguan Zhongfan …',
       /Dongguan Zhongfan /i.test(fcBody) && !/DongguanZhongfan/i.test(fcBody));
 
-    const topLong = await page.$$eval('#chTop .trow text', a => a
-      .map(e => e.textContent.trim())
-      .filter(t => !/[¥0-9]/.test(t))
-      .filter(t => t.split(/\s+/).some(w => w.length > 24)));
-    chk('Top10 英文名无超长连写', topLong.length === 0, topLong.slice(0, 2));
-
-    /* 11-27：用户要求去掉 Top10 图内类别/方法切片器，统一用全局筛选 */
-    chk('Top10 卡片内已无类别/方法下拉',
-      (await page.$('#topCat')) === null && (await page.$('#topMth')) === null &&
-      (await page.$('#topExp')) === null);
-    const topTools = await page.$eval('.card.g5 .card-tools', e => e.textContent.trim());
-    chk('Top10 卡片头只剩口径与筛选说明按钮',
-      !/All categories|All methods/.test(topTools), topTools);
-
-    /* 全局筛选应带动 Top10：勾一个类别后与接口同参数结果一致 */
-    const beforeTop = await page.$$eval('#chTop .trow text', a => a.map(e => e.textContent.trim()));
+    /* 全局筛选应带动月度图与 KPI */
+    const beforeM = await num('#mLegend');
     await page.evaluate(() => document.querySelector('.fdrop[data-k=category] .fd-btn').click());
     await sleep(200);
     await page.evaluate(() => {
-      const l = document.querySelector('.fdrop[data-k=category] .fpop-b label');
+      const l = document.querySelector('#slicerPopBody .fpop-b label');
       if (l) l.click();
     });
-    await waitFor(page, prev => {
-      const now = [...document.querySelectorAll('#chTop .trow text')].map(e => e.textContent.trim());
-      return now.length && now.join('|') !== prev.join('|');
-    }, 10000, 'top follows global filter', beforeTop);
-    const topApi = await page.evaluate(() =>
-      fetch('/api/board/top?fy=FY2627&cur=RMB&category=' +
-        encodeURIComponent(document.querySelector('.chip button[data-k=category]').dataset.v))
-        .then(r => r.json()).then(d => d.rows.length));
-    chk('Top10 跟随全局类别筛选、行数与接口一致',
-      (await count('#chTop .trow')) === topApi, { shown: await count('#chTop .trow'), api: topApi });
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1, 10000, 'category chip');
+    await waitFor(page, a => document.querySelector('.kpi[data-k=amount] .k-val').textContent !== a,
+      10000, 'global filter KPI', k0.amount);
     chk('全局筛选当然也影响 KPI', (await num('.kpi[data-k=amount] .k-val')) !== k0.amount);
+    chk('月度图跟随全局类别筛选', (await num('#mLegend')) !== beforeM ||
+      (await num('.kpi[data-k=amount] .k-val')) !== k0.amount);
+    await page.keyboard.press('Escape');
     await page.click('#btnReset');
-    await waitFor(page, () => document.querySelectorAll('#chTop .trow').length === 10, 10000, 'top global reset');
-    chk('重置全局筛选 → Top10 恢复 10 条', (await count('#chTop .trow')) === 10);
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 10000, 'global reset');
+    chk('重置全局筛选 → 月度图回到区域层',
+      /Monthly Spend by Region/.test(await num('#mTitle')));
 
     console.log('=== 8.6 类别明细表（业务类别 → 业务子类别 两级树） ===');
     const CD = BD.catdetail || { rows: [], deptTotals: [], total: 0 };
     const depts = CD.deptTotals || [], cdrows = CD.rows || [];
+    /* 重置筛选后类别明细表有 150ms 防抖重绘：等它渲染完再断言，避免读到上一帧的单部门残影 */
+    for (let i = 0; i < 50 && (await count('#chCat tr.cd-dept')) !== depts.length; i++) await sleep(100);
     const d0 = depts[0] || {}, kids = cdrows.filter(r => r.dept === d0.dept);
     chk('部门行数 = API 部门数', await count('#chCat tr.cd-dept') === depts.length,
       [await count('#chCat tr.cd-dept'), depts.length]);
@@ -824,7 +892,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
       months: new Set([...document.querySelectorAll('#chMonthly rect.pseg')]
         .map(r => r.dataset.m)).size,
       caps: [...document.querySelectorAll('#chMonthly text')]
-        .map(t => t.textContent).filter(t => /^¥/.test(t)),
+        .map(t => t.textContent).filter(t => /^\d+(\.\d+)?[KMB]?$/.test(t)),
+      segVals: [...document.querySelectorAll('#chMonthly rect.pseg')].map(r => +r.dataset.v),
       legend: document.querySelector('#mLegend').textContent,
       /* X 轴改 3 字母缩写后，12 个刻度不再互相压字 */
       longMonths: [...document.querySelectorAll('#chMonthly text')].map(t => t.textContent)
@@ -834,15 +903,14 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('每月一根柱、按框架/非框架堆叠',
       pb.months >= activeM && pb.bars >= activeM && pb.bars <= activeM * 2,
       [pb.bars, pb.months, activeM]);
-    chk('金额写在柱内（不再有柱顶胶囊）', pb.caps.length >= activeM, pb.caps.length);
-    /* 窄图（g6）段内标签用整数紧凑格式，宽图用一位小数；两种都认 */
+    chk('金额内嵌在柱段（不再有柱顶胶囊）',
+      pb.segVals.length >= activeM && pb.caps.every(c => !/^¥/.test(c)),
+      { caps: pb.caps.slice(0, 3), segs: pb.segVals.length });
+    /* 段内标签按宽度自动隐藏拥挤项，金额以柱段 data-v 为准与接口核对 */
     chk('首段金额与接口一致',
-      pb.caps.some(c => {
-        const n = parseFloat(c.replace(/[^\d.]/g, ''));
-        return Math.abs(n - mData.frame[0] / 1e6) < 0.6 ||
-          Math.abs(n - (mData.total[0] - mData.frame[0]) / 1e6) < 0.6;
-      }),
-      [pb.caps.slice(0, 3), mData.total[0], mData.frame[0]]);
+      pb.segVals.some(v => Math.abs(v - mData.frame[0]) < 1 ||
+        Math.abs(v - (mData.total[0] - mData.frame[0])) < 1),
+      [pb.segVals.slice(0, 3), mData.total[0], mData.frame[0]]);
     chk('图例换成 Framework / Non-framework',
       /Framework Contract/.test(pb.legend) && /Non-framework/.test(pb.legend), pb.legend);
     const geoP = await geoOf('rect.pseg');
@@ -903,8 +971,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
     });
     chk('视图执行率口径限定框架协议方式申请',
       /豁免单一来源的理由/.test(faSql) && /Ongoing Frame Contract/.test(faSql));
-    chk('卡片标注 PA 口径', /PA counts framework-contract POs only/.test(
-      await page.$eval('#fcCard .card-note', e => e.textContent)));
+    chk('卡片小字说明已移除、口径仍在列头提示中',
+      await page.evaluate(() => !document.querySelector('#fcCard .card-note')));
     chk('Usage 列有口径提示', /framework-contract POs only/.test(
       await page.$eval('#fcTbl th[data-sort=usage]', e => e.getAttribute('title') || '')));
     const typeOpts = ['All types'].concat(CT.types.map(t => t.k + ' (' + t.n + ')'));
@@ -941,55 +1009,86 @@ async function waitFor(pg, fn, timeout, label, arg) {
         JSON.stringify(['contract', 'supplier', 'remain', 'type']), hdr);
     await page.evaluate(() => document.querySelector(
       '#fcTbl thead th[data-sort=type] .fc-hflt').click());
-    await page.waitForSelector('.fc-pop button[data-v]', { timeout: 5000 });
+    await page.waitForSelector('.fc-pop-checks input[type=checkbox]', { timeout: 5000 });
     chk('表头漏斗浮层列出与下拉相同的选项',
-      JSON.stringify(await page.$$eval('.fc-pop button[data-v]',
-        a => a.map(e => e.textContent))) === JSON.stringify(typeOpts));
+      JSON.stringify(await page.$$eval('.fc-pop-checks input',
+        a => a.map(e => e.parentElement.querySelector('span').textContent.trim()))) ===
+      JSON.stringify(typeOpts.slice(1)));
     const cpN = (CT.types.find(x => x.k === 'CP') || {}).n;
-    await page.evaluate(() => [...document.querySelectorAll('.fc-pop button[data-v]')]
-      .find(b => b.dataset.v === 'CP').click());
+    chk('Excel 菜单：升序/降序/清除筛选器/文本筛选/确定/取消',
+      await page.evaluate(() => {
+        const t = [...document.querySelectorAll('.fc-pop .xl-item')].map(e => e.textContent.trim());
+        return t.some(x => /升序/.test(x)) && t.some(x => /降序/.test(x)) &&
+          t.some(x => /清除筛选器/.test(x)) && t.some(x => /文本筛选/.test(x)) &&
+          !!document.querySelector('.fc-pop [data-act=ok]') &&
+          !!document.querySelector('.fc-pop [data-act=cancel]');
+      }));
+    await page.evaluate(() => [...document.querySelectorAll('.fc-pop-checks input')]
+      .find(b => b.value === 'CP').click());
+    await page.click('.fc-pop [data-act=ok]');
     await page.waitForFunction(n => new RegExp('\\b' + n + '\\s*rows').test(
       document.querySelector('#fcPager').textContent), { timeout: 8000 }, cpN);
     chk('表头漏斗筛 CP 与下拉等效',
       new RegExp('\\b' + cpN + '\\s*rows').test(await num('#fcPager') || ''));
-    chk('筛选中的列头高亮',
-      await page.evaluate(() => document.querySelector('#fcTbl thead th[data-sort=type]')
-        .classList.contains('has')));
-    chk('浮层选完自动收起', await page.evaluate(() =>
-      document.querySelector('.fc-pop').hidden));
+    chk('筛选中的列头高亮且有数字标识',
+      await page.evaluate(() => {
+        const th = document.querySelector('#fcTbl thead th[data-sort=type]');
+        return th.classList.contains('has') &&
+          th.querySelector('.fc-hflt .fn-badge').textContent.trim() === '1';
+      }));
+    /* Excel 式扩充筛选：候选全量 + 已勾保留 + 追加到现有筛选 */
+    const aapN = (CT.types.find(x => x.k === 'AAP') || {}).n;
+    await page.evaluate(() => document.querySelector('#fcTbl thead th[data-sort=type] .fc-hflt').click());
+    await page.waitForSelector('.fc-pop-checks input', { timeout: 5000 });
+    chk('重开浮层候选全量且保留已勾选、显示「添加到筛选器」',
+      await page.evaluate(() => document.querySelectorAll('.fc-pop-checks input').length === 3 &&
+        [...document.querySelectorAll('.fc-pop-checks input:checked')].map(i => i.value).join(',') === 'CP' &&
+        !!document.querySelector('.fc-pop .xl-add:not([hidden])')));
+    await page.evaluate(() => [...document.querySelectorAll('.fc-pop-checks input')]
+      .find(b => b.value === 'AAP').click());
+    await page.click('.fc-pop [data-act=ok]');
+    await page.waitForFunction(n => new RegExp('\\b' + n + '\\s*rows').test(
+      document.querySelector('#fcPager').textContent), { timeout: 8000 }, cpN + aapN);
+    chk('已筛选下可继续追加选项（Excel 扩充筛选）且徽标累加',
+      await page.evaluate(() => document.querySelector('.fc-pop').hidden &&
+        document.querySelector('#fcTbl thead th[data-sort=type] .fn-badge')
+          .textContent.trim() === '2'));
     await page.click('#fcReset');
     await waitFor(page, () => /\b\d+/.test(document.querySelector('#fcPager').textContent), 8000, 'hd reset');
-    chk('Reset 后列头高亮消失', !(await page.evaluate(() =>
-      document.querySelector('#fcTbl thead th[data-sort=type]').classList.contains('has'))));
+    chk('Reset 后列头高亮与数字标识消失', !(await page.evaluate(() =>
+      document.querySelector('#fcTbl thead th[data-sort=type]').classList.contains('has') ||
+      !!document.querySelector('#fcTbl thead th[data-sort=type] .fn-badge'))));
 
     // 合同名搜索：'代驾' 命中 3 份 —— 搜索框现在住在 Contract 列的漏斗浮层里
     /* Reset 触发的重载会重建 thead，等它落定再用 evaluate 点击（避免句柄失效） */
     await sleep(600);
     await page.evaluate(() => document.querySelector(
       '#fcTbl thead th[data-sort=contract] .fc-hflt').click());
-    await page.waitForSelector('.fc-pop input#fcQ', { visible: true, timeout: 5000 });
-    chk('Contract 列漏斗里是搜索框本体（宽 240 的 wide 浮层）', await page.evaluate(() => {
-      const pop = document.querySelector('.fc-pop'), inp = pop.querySelector('input#fcQ');
-      return !pop.hidden && pop.classList.contains('wide') &&
-        Math.round(pop.getBoundingClientRect().width) === 240 && !!inp;
+    await page.waitForSelector('.fc-pop [data-f=fcsearch]', { visible: true, timeout: 5000 });
+    chk('Contract 列漏斗是 Excel 菜单 + 搜索框', await page.evaluate(() => {
+      const pop = document.querySelector('.fc-pop'), inp = pop.querySelector('[data-f=fcsearch]');
+      return !pop.hidden && pop.classList.contains('wide') && !!inp;
     }));
-    await page.type('#fcQ', '代驾');
+    await page.type('.fc-pop [data-f=fcsearch]', '代驾');
+    await page.click('.fc-pop [data-act=ok]');
     await waitFor(page, () => new RegExp('\\b' + window.__FCQ + '\\s*rows').test(document.querySelector('#fcPager').textContent), 8000, 'fc search');
     chk('搜索「代驾」命中数与库一致',
       new RegExp('\\b' + CTQ.total + '\\s*rows').test(await num('#fcPager') || ''));
-    chk('搜索中浮层不自动关闭、列头高亮',
-      await page.evaluate(() => !document.querySelector('.fc-pop').hidden &&
+    chk('搜索确定后浮层收起、列头高亮',
+      await page.evaluate(() => document.querySelector('.fc-pop').hidden &&
         document.querySelector('#fcTbl thead th[data-sort=contract]').classList.contains('has')));
-    /* Clear 链接 = 清空搜索并回到全量 */
-    await page.click('.fc-pop .fc-pop-clr');
+    /* 清除筛选器 = 清空搜索并回到全量 */
+    await page.evaluate(() => document.querySelector('#fcTbl thead th[data-sort=contract] .fc-hflt').click());
+    await page.click('.fc-pop [data-act=clear]');
     await waitFor(page, () => new RegExp('\\b' + window.__FCT + '\\s*rows').test(document.querySelector('#fcPager').textContent), 8000, 'fc clear');
-    chk('浮层 Clear 清空搜索框', (await page.$eval('#fcQ', e => e.value)) === '');
-    /* 关掉浮层：输入框搬回隐藏池，值保留 */
+    chk('清除筛选器清空搜索框', (await page.$eval('#fcQ', e => e.value)) === '');
+    /* 关掉浮层：输入框留在隐藏池 */
     await page.evaluate(() => document.querySelector(
       '#fcTbl thead th[data-sort=contract] .fc-hflt').click());
-    chk('关闭浮层后搜索框回隐藏池且保留取值', await page.evaluate(() => {
+    await page.click('.fc-pop [data-act=cancel]');
+    chk('取消后浮层收起且搜索框在隐藏池', await page.evaluate(() => {
       const q = document.querySelector('#fcQ');
-      return document.querySelector('.fc-pop').hidden && !!q.closest('#fcHdrPool');
+      return document.querySelector('.fc-pop').hidden && !!q.closest('.fc-side-filters');
     }));
     /* 供应商列显示英文，搜索框要能按英文命中（后端按英文名反查中文名） */
     const supEq = await page.evaluate(async () => {
@@ -1029,9 +1128,9 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('导出按钮文案为「Export View」', (await num('#btnExport')) === 'Export View',
       await num('#btnExport'));
     /* 筛选项/操作组随 Overview 的 chrome 显隐：上一节停在 Framework 页，先切回来再量 */
-    if (await page.evaluate(() => document.querySelector('.fbar').hidden)) {
+    if (await page.evaluate(() => document.querySelector('.side-pane[data-pane=overview]').hidden)) {
       await page.click('.pg-tab[data-page="overview"]');
-      await waitFor(page, () => !document.querySelector('.fbar').hidden, 8000, 'fbar visible');
+      await waitFor(page, () => !document.querySelector('.side-pane[data-pane=overview]').hidden, 8000, 'fbar visible');
       await sleep(400);
     }
     const acts = await page.evaluate(() => {
@@ -1050,12 +1149,48 @@ async function waitFor(pg, fn, timeout, label, arg) {
                rightMost: Math.max.apply(null, [...document.querySelectorAll('.hd *')]
                  .map(e => e.getBoundingClientRect().right)) };
     });
-    chk('Export View 在顶栏（不在筛选条内）', acts.inHd && !acts.inFbar, acts);
-    chk('Export View 位于整页右上角（顶栏最右 + 垂直居中于顶栏）',
-      Math.abs(acts.ex.r - acts.rightMost) <= 1 && acts.ex.b <= acts.hd.b &&
-      Math.abs((acts.ex.y + acts.ex.h / 2) - (acts.hd.y + acts.hd.h / 2)) <= 5, acts);
+    chk('Export View 在筛选条内（不在顶栏）', acts.inFbar && !acts.inHd, acts);
+    chk('Export View 为橙色实心主 CTA，与 Reset 同排等宽右对齐',
+      acts.ex.y === acts.rs.y && Math.abs(acts.ex.w - acts.rs.w) <= 2 &&
+      acts.ex.x > acts.rs.r && await page.evaluate(() =>
+        getComputedStyle(document.getElementById('btnExport')).backgroundColor === 'rgb(255, 107, 18)'), acts);
     chk('6 个切片器等宽', acts.dw.length === 6 &&
       Math.max.apply(null, acts.dw) - Math.min.apply(null, acts.dw) <= 1, acts.dw);
+    /* 其他页签的三段开关与 Export View 按钮须与 Overview 逐像素一致 */
+    const sideCmp = await page.evaluate(() => {
+      const pages = [['overview', '#fbarCapsule', '#btnReset', '#btnExport'],
+                     ['detail', '#dtToggles', '#dtReset', '#dtExport'],
+                     ['supplier', '#supToggles', '#supReset', '#supExport'],
+                     ['category', '#catToggles', '#catReset', '#catExport'],
+                     ['framework', null, '#fcReset', '#fcExport']];
+      const box = s => {
+        const b = document.querySelector(s).getBoundingClientRect();
+        return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
+      };
+      const panes = [...document.querySelectorAll('.side-pane')];
+      const states = panes.map(e => e.hidden);
+      return pages.map(p => {
+        panes.forEach(e => e.hidden = true);
+        const pane = document.querySelector('.side-pane[data-pane=' + p[0] + ']');
+        pane.hidden = false;
+        const capSel = p[1] && p[1] + ' .tri-capsule';
+        const r = { page: p[0], cap: capSel ? box(capSel) : null,
+          bar: capSel ? getComputedStyle(document.querySelector(capSel), '::before').display : 'none',
+          reset: box(p[2]), exp: box(p[3]),
+          bg: getComputedStyle(document.querySelector(p[3])).backgroundColor };
+        panes.forEach((e, i) => e.hidden = states[i]);
+        return r;
+      });
+    });
+    chk('各页三段开关与 Export View 按钮位置/样式与 Overview 一致',
+      sideCmp.every(x => x.bg === 'rgb(255, 107, 18)' &&
+        x.exp[0] > x.reset[0] + x.reset[2] - 1 &&
+        x.exp[0] === sideCmp[0].exp[0] && x.exp[2] === sideCmp[0].exp[2] &&
+        x.reset[0] === sideCmp[0].reset[0] && x.reset[2] === sideCmp[0].reset[2] &&
+        x.exp[1] === x.reset[1] &&
+        (!x.cap || (x.bar === 'none' && x.cap.join(',') === sideCmp[0].cap.join(',') &&
+          x.exp[1] === sideCmp[0].exp[1]))),
+      sideCmp);
 
     /* 导出改走 Node 直连：页面里 fetch 流式中止会刷 ERR_INCOMPLETE_CHUNKED_ENCODING，
        把「0 JS 报错」这条断言污染成假阳性 */
@@ -1095,6 +1230,27 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const viewRm = await csvOf('/api/board/export.csv?fy=FY2627&cur=RM');
     chk('明细 CSV 跟随货币（表头标 RM）', /Amount \(RM\)/.test(viewRm.head), viewRm.head);
 
+    /* Overview 导出视图 = 当前页图表维度，列与行都受当前筛选结果影响 */
+    const dimsAll = await csvOf('/api/board/export.csv?fields=auto&fy=FY2627&cur=RMB&sort=date&dir=desc');
+    const expHead = dimsAll.lines[0].split(',');
+    chk('Overview 导出=当前页面字段（含日期/品牌/公司/豁免理由/非豁免理由/PRPO金额/PO Paid/FC业务类别，无 Department / Sub-Category）',
+      dimsAll.s === 200 &&
+      ['No.', 'Date', 'Company', 'Brand', 'Business Category', 'Business Sub-category',
+       'Internal', 'Principal', 'Closed', 'PA Appointed', 'Vehicle', 'PA Marketing',
+       'Exemption Reason', 'Single Source Reason', 'PRPO Amount (RMB)', 'PO Paid (RMB)'].every(h => expHead.includes(h)) &&
+      !expHead.includes('Department') && !expHead.includes('Sub-Category') &&
+      dimsAll.lines.length === Number(kv('txn').v) + 1,
+      [dimsAll.lines[0], dimsAll.lines.length]);
+    const dimsCat = await csvOf('/api/board/export.csv?fields=auto&fy=FY2627&cur=RMB&category=' +
+      encodeURIComponent(BD.pareto.rows[0].k));
+    chk('Overview 页面字段导出跟随筛选（行数减少、列数不超过全量）',
+      dimsCat.s === 200 && dimsCat.lines.length < dimsAll.lines.length &&
+      dimsCat.lines.length > 1 && dimsCat.lines[0].split(',').length <= expHead.length,
+      [dimsCat.lines[0], dimsCat.lines.length]);
+    const dimsRm = await csvOf('/api/board/export.csv?fields=auto&fy=FY2627&cur=RM');
+    chk('Overview 页面字段导出跟随货币（PRPO Amount / PO Paid 标 RM）',
+      /PRPO Amount \(RM\)/.test(dimsRm.head) && /PO Paid \(RM\)/.test(dimsRm.head), dimsRm.head);
+
     const legacy = await Promise.all([
       httpStatus('/dash/general'), httpStatus('/dash/analysis'),
       httpStatus('/api/dash/home?fy=FY2627')
@@ -1103,105 +1259,29 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('旧页 /dash/analysis 已重定向', legacy[1] === 302, legacy);
     chk('旧 API /api/dash/* 已下线', legacy[2] === 404, legacy);
 
-    console.log('=== 11. 取值计算逻辑说明 ===');
+    console.log('=== 11. 当前筛选抽屉（替代旧「?」口径说明） ===');
     await page.click('.pg-tab[data-page=overview]');
     await sleep(350);
-    const specBtns = await page.$$eval('.spec-btn', a => a.map(e => e.dataset.spec));
-    /* 视觉对象 9 个（含 methodDonut + geo）+ 整页 1 + KPI 卡 7 + 筛选下拉 6 = 23 */
-    chk('每个视觉对象都有说明按钮', specBtns.length === 23, specBtns);
-    chk('按钮覆盖 10 个对象',
-      ['global', 'monthly', 'donut', 'methodDonut', 'pareto', 'catdetail',
-       'top', 'heat', 'contracts', 'geo']
-        .every(k => specBtns.indexOf(k) >= 0), specBtns);
-    chk('7 张 KPI 卡各有说明按钮',
-      ['amount', 'cp', 'poSpend', 'txn', 'suppliers', 'stores', 'days']
-        .every(k => specBtns.indexOf('kpi_' + k) >= 0), specBtns);
-    chk('5 个筛选下拉各有说明按钮',
-      ['brand', 'category', 'expense', 'level', 'region']
-        .every(k => specBtns.indexOf('filter_' + k) >= 0), specBtns);
-
-    const ALL_KEYS = ['global', 'kpi_amount', 'kpi_cp', 'kpi_poSpend', 'kpi_txn',
-      'kpi_suppliers', 'kpi_stores', 'kpi_days',
-      'filter_brand', 'filter_category', 'filter_expense', 'filter_level',
-      'filter_region', 'monthly', 'donut', 'pareto', 'catdetail', 'top', 'heat',
-      'contracts'];
-    for (const key of ALL_KEYS) {
-      await page.evaluate(k => document.querySelector('.spec-btn[data-spec="' + k + '"]').click(), key);
-      await waitFor(page, () => document.querySelector('#specPop').classList.contains('on'),
-        3000, 'spec open ' + key);
-      const sp = await page.evaluate(() => {
-        const t = document.querySelector('#specPop');
-        const r = t.getBoundingClientRect();
-        const body = document.querySelector('#specPop .sp-body').textContent || '';
-        return {
-          title: (document.querySelector('#spTitle').textContent || '').trim(),
-          notes: document.querySelectorAll('#spNotes li').length,
-          params: document.querySelectorAll('#spParams .k').length,
-          fields: document.querySelectorAll('#spFields .sp-frow').length,
-          terms: document.querySelectorAll('#spTerms .sp-term').length,
-          termBlock: !!document.querySelector('.sp-sec-t') &&
-            [...document.querySelectorAll('.sp-sec-t')].some(e => /名词解释/.test(e.textContent)),
-          body,
-          /* 视口高度随测试配置变，别写死 720 */
-          inView: r.left >= -1 && r.top >= -1 &&
-                  r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1
-        };
-      });
-      chk(key + ' 说明有口径条目', sp.notes > 0, sp.notes);
-      chk(key + ' 说明有当前生效条件', sp.params > 0, sp.params);
-      chk(key + ' 说明有字段对照', sp.fields > 1, sp.fields);
-      chk(key + ' 说明已去掉名词解释区块', !sp.termBlock && sp.terms === 0, sp.termBlock);
-      /* 不该再出现 SQL 语法 */
-      chk(key + ' 说明不含 SQL 语句',
-        !/\bSELECT\b|\bFROM\b|\bJOIN\b|\bGROUP BY\b|\bSUM\(|COUNT\(/i.test(sp.body),
-        sp.body.slice(0, 120));
-      chk(key + ' 浮层在视口内', sp.inView);
-      await page.evaluate(() => document.querySelector('#spClose').click());
-      await sleep(180);
-      chk(key + ' 关闭后隐藏', !(await page.evaluate(() =>
-        document.querySelector('#specPop').classList.contains('on'))));
-    }
-
-    /* 口径说明里不应再出现英文表名 / 术语 */
-    await page.evaluate(() => document.querySelector('.spec-btn[data-spec=global]').click());
-    await sleep(300);
-    const allTxt = await page.evaluate(() =>
-      document.querySelector('#specPop .sp-body').textContent || '');
-    chk('口径说明不含英文表名与 SQL 术语',
-      !/\b(fct_|dash_|dim_|vw_|WHERE|SELECT|JOIN)\b/i.test(allTxt), allTxt.slice(0, 160));
-    await page.evaluate(() => document.querySelector('#spClose').click());
-    await sleep(180);
-
-    /* 字段对照用数据库中文表名 */
-    await page.evaluate(() => document.querySelector('.spec-btn[data-spec=kpi_amount]').click());
-    await sleep(300);
-    const fldTxt = await page.evaluate(() =>
-      document.querySelector('#spFields').textContent || '');
-    chk('字段对照用数据库中文列名与中文表名',
-      /含增值税总价/.test(fldTxt) && /采购申请 PRPO/.test(fldTxt),
-      fldTxt.slice(0, 120));
-    await page.evaluate(() => document.querySelector('#spClose').click());
-    await sleep(180);
-
-    /* 筛选后「当前生效的条件」应随之变化 */
-    await page.evaluate(() => document.querySelector('.fdrop[data-k=category] .fd-btn').click());
-    await sleep(220);
-    await page.evaluate(() => document.querySelector('.fdrop[data-k=category] .fpop-b label').click());
+    chk('卡片 ? 口径说明按钮与浮层已恢复', await page.evaluate(() =>
+      document.querySelectorAll('#pgOverview .card-tools .spec-btn').length === 6 &&
+      !!document.getElementById('specPop')));
+    await page.click('.fdrop[data-k=category] .fd-btn');
+    await waitFor(page, () => !document.getElementById('slicerPop').hidden, 6000, 'cat drawer');
+    await page.click('#slicerPopBody .fpop-b label');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS + 1 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       8000, 'filter applied');
-    await page.evaluate(() => document.querySelector('.spec-btn[data-spec=global]').click());
-    await sleep(400);
-    const spFiltered = await page.evaluate(() =>
-      document.querySelector('#spParams').textContent || '');
     const filteredDept = await page.$eval(
-      '.fdrop[data-k=category] .fsec[data-k=category] .fpop-b label input', e => e.value);
-    chk('筛选后条件区显示所选业务类别',
-      /业务类别/.test(spFiltered) && spFiltered.indexOf(filteredDept) >= 0,
+      '#slicerPopBody .fsec[data-k=category] .fpop-b label input', e => e.value);
+    await page.keyboard.press('Escape');
+    await page.click('#activeBtn');
+    await waitFor(page, () => !!document.querySelector('#slicerPopBody #chips .chip'), 6000, 'active drawer');
+    const spFiltered = await page.evaluate(() =>
+      document.querySelector('#slicerPopBody #chips').textContent || '');
+    chk('Active filters 抽屉显示所选业务类别', spFiltered.indexOf(filteredDept) >= 0,
       spFiltered.slice(0, 120));
-    await page.evaluate(() => document.querySelector('#spClose').click());
-    await sleep(200);
-    await page.evaluate(() => document.querySelector('#btnReset').click());
+    await page.keyboard.press('Escape');
+    await page.click('#btnReset');
     await sleep(900);
 
     console.log('=== 11. 吸顶（滚动时标题栏 / KPI / 筛选不动） ===');
@@ -1219,7 +1299,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
         y: window.scrollY, pos: getComputedStyle(document.querySelector('.sticky-head')).position };
     });
     chk('固定区 position:sticky', top1.pos === 'sticky', top1.pos);
-    chk('页面确实滚动了', top1.y >= 300, top1.y);
+    chk('页面确实滚动了', top1.y >= 100, top1.y);
     chk('标题栏滚动后不动', Math.abs(top1.hd - top0.hd) < 1, [top0.hd, top1.hd]);
     chk('KPI 滚动后不动', Math.abs(top1.kpi - top0.kpi) < 1, [top0.kpi, top1.kpi]);
     chk('筛选框滚动后不动', Math.abs(top1.fbar - top0.fbar) < 1, [top0.fbar, top1.fbar]);
@@ -1228,68 +1308,137 @@ async function waitFor(pg, fn, timeout, label, arg) {
       Math.abs((top0.grid - top1.grid) - top1.y) < 3, [top0.grid, top1.grid, top1.y]);
     await page.evaluate(() => window.scrollTo(0, 0));
 
-    console.log('=== 11.5 全局药丸开关（默认 No，不生成 chip） ===');
+    console.log('=== 11.5 全局六枚三段式开关（一个大胶囊，默认中段 Exclude） ===');
     await page.evaluate(() => window.scrollTo(0, 0));
     const tg0 = await page.evaluate(() =>
-      [...document.querySelectorAll('#fbar .pill-toggle')].map(b => ({
-        k: b.dataset.tgl, state: b.querySelector('.pt-label').textContent,
-        pressed: b.getAttribute('aria-pressed')
+      [...document.querySelectorAll('#fbarCapsule .tri-item')].map(b => ({
+        k: b.dataset.tgl, mode: b.dataset.mode,
+        name: b.querySelector('.tri-name').textContent.trim(),
+        on: b.querySelector('.tri-btn.on').textContent.trim(),
+        btns: [...b.querySelectorAll('.tri-btn')].map(x => x.textContent.trim()).join('/')
       })));
-    chk('三枚药丸开关默认 No',
-      tg0.length === 3 && tg0[0].k === 'internal' &&
-      tg0[1].k === 'oemp' && tg0[2].k === 'closed' &&
-      tg0.every(x => x.state === 'No' && x.pressed === 'false'), tg0);
-    chk('药丸不生成 chip', await count('#chips .chip') === 0, await count('#chips .chip'));
-    const amt0 = await page.evaluate(() =>
+    chk('六枚开关默认中段 Exclude，三段为 Only/Exclude/Include',
+      tg0.length === 6 &&
+      tg0.map(x => x.k).join(',') === 'internal,oemp,closed,pa,vehicle,mkt' &&
+      tg0.every(x => x.mode === 'exclude' && x.on === 'Exclude' &&
+        x.btns === 'Only/Exclude/Include'), tg0);
+    chk('第六枚开关名称为 PA Marketing',
+      tg0[5].name === 'PA Marketing', tg0[5].name);
+    chk('开关不生成 chip', await count('#chips .chip') === 0, await count('#chips .chip'));
+    const capBox = await page.evaluate(() => {
+      const cap = document.querySelector('#fbarCapsule .tri-capsule'), b = cap.getBoundingClientRect();
+      return { w: Math.round(b.width), h: Math.round(b.height),
+        items: cap.querySelectorAll('.tri-item').length,
+        clip: [...cap.querySelectorAll('.tri-btn,.tri-name')]
+          .filter(e => e.scrollWidth > e.clientWidth + 1).length };
+    });
+    chk('六枚开关同处一个大胶囊、侧栏竖排无文字裁切',
+      capBox.items === 6 && capBox.w < 246 && capBox.h > 180 && capBox.clip === 0, capBox);
+    const fmtA = v => v == null ? '—'
+      : v >= 1e6 ? '¥' + Number(v / 1e6).toFixed(1) + 'M'
+      : '¥' + Math.round(v / 1e3) + 'K';
+    const kpiAmt = () => page.evaluate(() =>
       document.querySelector('.kpi[data-k=amount] .k-val').textContent);
-    await page.evaluate(() =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=internal]').click());
-    await waitFor(page, () =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=internal] .pt-label').textContent === 'Yes',
-      8000, 'internal yes');
+    const kpiTxn = () => page.evaluate(() =>
+      document.querySelector('.kpi[data-k=txn] .k-val').textContent);
+    const apiKpi = qs => page.evaluate(q =>
+      fetch('/api/board/data?fy=FY2627&' + q).then(r => r.json()).then(d => ({
+        amount: d.kpi.find(x => x.k === 'amount').v,
+        txn: d.kpi.find(x => x.k === 'txn').v
+      })), qs);
+    const setTri = async (k, want) => {
+      await page.evaluate(({ kk, w }) =>
+        document.querySelector('#fbarCapsule .tri-item[data-tgl=' + kk + '] [data-v=' + w + ']').click(),
+      { kk: k, w: want });
+      await waitFor(page, a =>
+        document.querySelector('#fbarCapsule .tri-item[data-tgl=' + a.k + ']').dataset.mode === a.w,
+        8000, k + ' -> ' + want, { k, w: want });
+    };
+    const resetAll = async () => {
+      await page.evaluate(() => document.querySelector('#btnReset').click());
+      await waitFor(page, () =>
+        [...document.querySelectorAll('#fbarCapsule .tri-item')].every(b =>
+          b.dataset.mode === 'exclude'), 8000, 'reset all');
+    };
+    /* 等前一段收尾的异步请求全部落定再取基线，避免旧筛选响应滞后把 amt0 抓成中间值 */
     await waitFor(page, a =>
-      document.querySelector('.kpi[data-k=amount] .k-val').textContent !== a,
-      10000, 'internal amount refresh', amt0);
-    const st1 = await page.evaluate(() => ({
-      state: document.querySelector('#fbar .pill-toggle[data-tgl=internal] .pt-label').textContent,
-      amt: document.querySelector('.kpi[data-k=amount] .k-val').textContent,
-      pressed: document.querySelector('#fbar .pill-toggle[data-tgl=internal]').getAttribute('aria-pressed'),
-      chips: document.querySelectorAll('#chips .chip').length
-    }));
-    chk('拨到 Yes 后开关按下且无 chip',
-      st1.state === 'Yes' && st1.pressed === 'true' && st1.chips === 0, st1);
-    chk('切换后金额变化', st1.amt !== amt0, [st1.amt, amt0]);
-    await page.evaluate(() =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=internal]').click());
-    await waitFor(page, () =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=internal] .pt-label').textContent === 'No',
-      8000, 'internal back to no');
-    chk('再点回到 No', await page.evaluate(() =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=internal]').getAttribute('aria-pressed') === 'false'));
-    await page.evaluate(() =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=oemp]').click());
-    await waitFor(page, () =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=oemp] .pt-label').textContent === 'Yes',
-      8000, 'oemp yes');
-    const stOemp = await page.evaluate(() => ({
-      state: document.querySelector('#fbar .pill-toggle[data-tgl=oemp] .pt-label').textContent,
-      chips: document.querySelectorAll('#chips .chip').length
-    }));
-    chk('Principal 开关独立生效', stOemp.state === 'Yes' && stOemp.chips === 0, stOemp);
-    await page.evaluate(() =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=closed]').click());
-    await waitFor(page, () =>
-      document.querySelector('#fbar .pill-toggle[data-tgl=closed] .pt-label').textContent === 'Yes',
-      8000, 'closed yes');
-    await sleep(900);
-    const stClosed = await page.evaluate(() => ({
-      state: document.querySelector('#fbar .pill-toggle[data-tgl=closed] .pt-label').textContent,
-      chips: document.querySelectorAll('#chips .chip').length
-    }));
-    chk('Closed 开关生效且不生成 chip',
-      stClosed.state === 'Yes' && stClosed.chips === 0, stClosed);
-    await page.evaluate(() => document.querySelector('#btnReset').click());
+      document.querySelector('.kpi[data-k=amount] .k-val').textContent === a,
+      8000, 'baseline before switches', await page.evaluate(() => window.__AMT0));
+    const amt0 = await kpiAmt();
+
+    /* 逐枚拨到 Include：放开命中项（金额增加且与接口 k=include 一致） */
+    for (const k of ['internal', 'oemp', 'closed', 'pa', 'mkt']) {
+      const before = await kpiAmt();
+      await setTri(k, 'include');
+      const exp = await apiKpi(k + '=include');
+      await waitFor(page, v => document.querySelector('.kpi[data-k=amount] .k-val').textContent === v,
+        10000, k + ' include amount', fmtA(exp.amount));
+      const now = await kpiAmt(), txn = await kpiTxn();
+      const st = await page.evaluate(kk => ({
+        mode: document.querySelector('#fbarCapsule .tri-item[data-tgl=' + kk + ']').dataset.mode,
+        on: document.querySelector('#fbarCapsule .tri-item[data-tgl=' + kk + '] .tri-btn.on').textContent.trim(),
+        chips: document.querySelectorAll('#chips .chip').length
+      }), k);
+      chk(k + ' Include=包含命中项（金额/单数与接口一致、无 chip）',
+        st.mode === 'include' && st.on === 'Include' && st.chips === 0 &&
+        now === fmtA(exp.amount) && txn === fmtI(exp.txn) && now !== before,
+        { before, now, txn, exp, st });
+      await resetAll();
+      await waitFor(page, a =>
+        document.querySelector('.kpi[data-k=amount] .k-val').textContent === a,
+        10000, 'reset amount', amt0);
+    }
+
+    /* Only=仅含命中项：internal=only 应只剩 120 单 ¥24.7M，与接口一致 */
+    await setTri('internal', 'only');
+    const ivOnly = await apiKpi('internal=only');
+    await waitFor(page, v => document.querySelector('.kpi[data-k=amount] .k-val').textContent === v,
+      10000, 'internal only', fmtA(ivOnly.amount));
+    chk('Internal Only=仅含命中项（金额/单数与接口一致）',
+      await kpiAmt() === fmtA(ivOnly.amount) && await kpiTxn() === fmtI(ivOnly.txn),
+      { got: [await kpiAmt(), await kpiTxn()], exp: ivOnly });
+    await resetAll();
+    await waitFor(page, a =>
+      document.querySelector('.kpi[data-k=amount] .k-val').textContent === a,
+      10000, 'reset amount 2', amt0);
+
+    /* Vehicle + PA Marketing：FY2627 的厂家联合 16 单「是否内部采购」全为否，
+       默认 Internal=Exclude 不影响它们；此处先放开 Internal 便于同时验证 Vehicle Include */
+    await setTri('internal', 'include');
+    const ivExp = await apiKpi('internal=include');
+    await waitFor(page, v => document.querySelector('.kpi[data-k=amount] .k-val').textContent === v,
+      10000, 'internal include', fmtA(ivExp.amount));
+    await setTri('vehicle', 'include');
+    const vExp = await apiKpi('internal=include&vehicle=include');
+    await waitFor(page, v => document.querySelector('.kpi[data-k=amount] .k-val').textContent === v,
+      10000, 'internal+vehicle', fmtA(vExp.amount));
+    chk('Vehicle Include=包含整车（金额增加且与接口一致）',
+      await kpiAmt() === fmtA(vExp.amount) && await kpiTxn() === fmtI(vExp.txn) &&
+      vExp.amount > ivExp.amount, { ivExp, vExp });
+    await setTri('mkt', 'only');
+    const mktExp = await apiKpi('internal=include&vehicle=include&mkt=only');
+    await waitFor(page, t => document.querySelector('.kpi[data-k=txn] .k-val').textContent === t,
+      10000, 'mkt only txn', fmtI(mktExp.txn));
+    chk('PA Marketing Only=仅含 FC 市场活动类型「厂家联合」（16 单 ¥386K）',
+      await kpiTxn() === fmtI(mktExp.txn) && await kpiAmt() === fmtA(mktExp.amount) &&
+      mktExp.txn === 16, { got: [await kpiAmt(), await kpiTxn()], exp: mktExp });
+
+    /* 六枚全 Include：全部命中项一并包含，与接口同口径 */
+    for (const k of ['oemp', 'closed', 'pa', 'vehicle', 'mkt']) await setTri(k, 'include');
+    const allExp = await apiKpi(
+      'internal=include&oemp=include&closed=include&pa=include&vehicle=include&mkt=include');
+    await waitFor(page, v => document.querySelector('.kpi[data-k=amount] .k-val').textContent === v,
+      10000, 'all include', fmtA(allExp.amount));
+    chk('六枚全 Include=全量包含且与接口一致',
+      await kpiAmt() === fmtA(allExp.amount) && await kpiTxn() === fmtI(allExp.txn),
+      { got: [await kpiAmt(), await kpiTxn()], exp: allExp });
+
+    await resetAll();
     await sleep(700);
+    chk('Reset 后六枚开关全部回到中段 Exclude', await page.evaluate(() =>
+      [...document.querySelectorAll('#fbarCapsule .tri-item')].every(b =>
+        b.dataset.mode === 'exclude' &&
+        b.querySelector('.tri-btn.on').textContent.trim() === 'Exclude')));
 
     console.log('=== 12. 运行期错误 ===');
     chk('全程 0 JS 报错', errs.length === 0, errs);

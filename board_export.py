@@ -42,7 +42,7 @@ ROW_COLS = [
     # 已按 dim_agg 映射成聚合名，离线表格与在线逐字一致
     "reason",
     # Detail 表格新增的业务子类别/2/3 + 业务类别（dim_fc_category 按 prpo单号 1:1 JOIN）
-    "cat1", "cat2", "cat3", "deptcat", "oemp", "closed",
+    "cat1", "cat2", "cat3", "deptcat", "oemp", "pa", "closed", "mtype",
 ]
 # 这几列是数值，其余做字典编码
 NUM_COLS = {"amount", "days", "poPaid", "month"}
@@ -52,8 +52,12 @@ NUM_COLS = {"amount", "days", "poPaid", "month"}
 NOTE_LIMIT = 3000
 
 ROW_SQL = """
-SELECT dash_po."No.",dash_po."Date",dash_po."FY",dash_po."Company_cn",dash_po."Region_cn",
-       dash_po."City_cn",
+SELECT dash_po."No.",dash_po."Date",dash_po."FY",
+       COALESCE(NULLIF(TRIM((SELECT m."CompanyAbbreviationEN" FROM dim_company_map m
+             WHERE m."CompanyAbbreviation"=dash_po."Company_cn" LIMIT 1)),''),dash_po."Company_cn"),
+       dash_po."Region_cn",
+       COALESCE(NULLIF(TRIM((SELECT m."CityCN" FROM dim_company_map m
+             WHERE m."CompanyAbbreviation"=dash_po."Company_cn" LIMIT 1)),''),dash_po."City_cn"),
        dash_po."Brand",dash_po."Department",dash_po."Category",dash_po."Sub-Category",
        dash_po."Expense Type",dash_po."Procurement Method",dash_po."Note",
        dash_po."Supplier_cn",dash_po."Total Price",dash_po."Time Taken",
@@ -63,9 +67,11 @@ SELECT dash_po."No.",dash_po."Date",dash_po."FY",dash_po."Company_cn",dash_po."R
        COALESCE(mx."豁免单一来源的理由", f."豁免单一来源的理由",
                 ms."单一来源采购理由", f."单一来源采购理由"),
        fc."业务子类别", fc."保险类别", fc."是否内部采购", fc."业务类别", fc."是否厂家采购",
+       fc."厂家指定供应商",
        CASE WHEN EXISTS (SELECT 1 FROM dim_company_map m
               WHERE UPPER(TRIM(COALESCE(m."Closed",""))) IN ('YES','是','1','TRUE') AND
-              m."CompanyAbbreviation"=dash_po."Company_cn") THEN '是' ELSE '否' END
+              m."CompanyAbbreviation"=dash_po."Company_cn") THEN '是' ELSE '否' END,
+       fc."市场活动类型"
 FROM dash_po
 LEFT JOIN dim_fc_category fc ON fc."prpo单号" = dash_po."No."
 LEFT JOIN fct_prpo f ON f."表单编号" = dash_po."No."
@@ -96,7 +102,7 @@ def build_rows(con):
     for row in con.execute(ROW_SQL):
         (no, date, fy, company, region, city, brand, dept, category, sub,
          expense, method, note, supplier, amount, days, budget, level, po_paid,
-         exc, ssr, reason, cat1, cat2, cat3, deptcat, oemp, closed) = row
+         exc, ssr, reason, cat1, cat2, cat3, deptcat, oemp, pa, closed, mtype) = row
         note = (note or "").strip()
         if sub:
             sub = submap.get(sub, sub)
@@ -104,7 +110,8 @@ def build_rows(con):
                 expense, method, note[:NOTE_LIMIT] or None,
                 supplier, amount, days, budget, level, po_paid,
                 cal.get(date), exc, ssr, reason,
-                cat1 or "", cat2 or "", cat3 or "", deptcat or "", oemp or "", closed or "否"]
+                cat1 or "", cat2 or "", cat3 or "", deptcat or "", oemp or "",
+                pa or "否", closed or "否", mtype or ""]
         data.append(vals)
 
     # 字典编码：字符串列去重后存索引，体积约为裸 JSON 的 1/4

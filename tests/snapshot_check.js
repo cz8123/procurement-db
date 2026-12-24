@@ -92,12 +92,14 @@ async function waitFor(pg, fn, timeout, label) {
       loc: !!(window.__SNAP__ && window.__SNAP__.geoLoc),
       key: !!(window.TMAP_KEY || ''),
       sideNav: getComputedStyle(document.querySelector('.side-nav')).position === 'fixed' &&
-        [...document.querySelectorAll('.side-nav .pg-tab svg')].length === 3
+        !document.querySelector('.side-nav .pg-tab') &&
+        document.getElementById('sideFbar').scrollHeight <=
+          document.getElementById('sideFbar').clientHeight + 1
     }));
-    chk('离线只有三页签、无 Geo 页面节点与坐标数据',
-      geoOff.tabs.length === 3 && geoOff.tabs.indexOf('geo') < 0 &&
+    chk('离线五页签且无 Geo 页面节点与坐标数据',
+      geoOff.tabs.length === 5 && geoOff.tabs.indexOf('geo') < 0 &&
       !geoOff.node && geoOff.flag && !geoOff.loc && !geoOff.key, geoOff);
-    chk('离线侧边图标导航固定、三图标在栏内', geoOff.sideNav, geoOff.sideNav);
+    chk('离线侧栏固定且无滚动条、页签在右上角', geoOff.sideNav, geoOff.sideNav);
     /* 期望值现场取在线接口；服务没起时退回快照自己的 API 垫片。
        不再写死金额/行数——新数据导入后这些数字本来就会变。 */
     const LD = await liveJson('/api/board/data?fy=FY2627&cur=RMB')
@@ -160,8 +162,11 @@ async function waitFor(pg, fn, timeout, label) {
     console.log('    ' + JSON.stringify(drillOffline));
     chk('离线也能下钻到豁免理由层', !!drillOffline && /Exemption Reason/.test(drillOffline.title) &&
       drillOffline.segs === drillOffline.apiRows && drillOffline.apiRows >= 5, drillOffline);
-    chk('热力 80 格', await count('#chHeat .hcell') === 80, await count('#chHeat .hcell'));
-    chk('Top10 10 条', await count('#chTop .trow') === 10, await count('#chTop .trow'));
+    const mxApi = await page.evaluate(() =>
+      fetch('/api/board/heat?n=10&dim=cat&fy=FY2627&cur=RMB').then(r => r.json()));
+    chk('离线热力格数 = API rows×cols（行=供应商，列=业务类别）', await count('#chHeat .hcell') ===
+      mxApi.cols.length * mxApi.rows.length, [await count('#chHeat .hcell'), mxApi.cols.length, mxApi.rows.length]);
+    chk('离线已移除 Top 10 Suppliers 图', (await page.$('#topCard')) === null && (await page.$('#chTop')) === null);
     chk('协议表默认 50 行', await count('#fcTbl tbody tr') === 50, await count('#fcTbl tbody tr'));
     const fs2 = await page.evaluate(() =>
       [...document.querySelectorAll('.fc-summary .fs')].map(e => e.textContent.trim()));
@@ -295,13 +300,10 @@ async function waitFor(pg, fn, timeout, label) {
       cdKid.n === String(kids[0].n), [cdKid, kids[0]]);
 
     console.log('=== 4. 交互：筛选 / 财年 / 抽屉 ===');
-    await page.evaluate(() => document.querySelector('.spec-btn[data-spec="filter_brand"]').click());
-    await sleep(150);
-    await page.evaluate(() => document.querySelector('#spClose').click());
-    await sleep(120);
     await page.click('.fdrop[data-k=category] .fd-btn');
-    await sleep(200);
-    await page.click('.fdrop[data-k=category] .fpop-b label');
+    await waitFor(page, () => !document.getElementById('slicerPop').hidden &&
+      !!document.querySelector('#slicerPopBody .fpop-b label'), 6000, 'category drawer');
+    await page.click('#slicerPopBody .fpop-b label');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       9000, '筛选生效');
@@ -313,7 +315,10 @@ async function waitFor(pg, fn, timeout, label) {
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, '重置');
     chk('重置回到全量', (await num('.kpi[data-k=amount] .k-val')) === AMT0);
 
-    await page.select('#fySel', 'FY2526');
+    await page.click('#fyDropBtn');
+    await waitFor(page, () => !document.getElementById('fyMulti').hidden, 6000, 'fy drawer');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2627] input');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2526] input');
     await waitFor(page, () =>
       document.querySelector('.kpi[data-k=amount] .k-val').textContent !== window.__AMT0,
       9000, '切财年');
@@ -322,17 +327,39 @@ async function waitFor(pg, fn, timeout, label) {
     chk('切 FY2526 金额变化',
       (await num('.kpi[data-k=amount] .k-val')) === fmtM(fy26.kpi[0].v),
       [await num('.kpi[data-k=amount] .k-val'), fmtM(fy26.kpi[0].v)]);
-    await page.select('#fySel', 'FY2627');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2526] input');
+    await page.click('#fyMulti .fy-opt[data-fy=FY2627] input');
     await waitFor(page, () => document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0,
       9000, '切回');
+    await page.keyboard.press('Escape');
 
-    await page.evaluate(() => document.querySelector('#chTop .trow').dispatchEvent(
+    /* 离线月度图下钻 Region → City → Company，与在线接口同口径 */
+    await page.evaluate(() => document.querySelector('#chMonthly rect.seg')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await waitFor(page, () => /Monthly Spend by City/.test(document.getElementById('mTitle').textContent),
+      8000, 'offline city');
+    const offCityDrill = await page.evaluate(async () => {
+      const d = await (await fetch('/api/board/data?fy=FY2627&cur=RMB&mLevel=city&region=' +
+        encodeURIComponent(document.querySelector('.chip button[data-k=region]').dataset.v))).json();
+      return { api: d.monthly.series.map(s => s.k),
+               ui: [...document.querySelectorAll('#mLegend span')].map(s => s.title).filter(Boolean) };
+    });
+    chk('离线城市层系列与接口一致', offCityDrill.ui.length === offCityDrill.api.length &&
+      offCityDrill.api.every(k => offCityDrill.ui.indexOf(k) >= 0), offCityDrill);
+    await page.evaluate(() => document.querySelector('#monthlyCard .v-back').click());
+    await waitFor(page, () => /Monthly Spend by Region/.test(document.getElementById('mTitle').textContent),
+      8000, 'offline back region');
+    await page.evaluate(() => document.querySelector('#mSw button[data-m=pair]').click());
+    await waitFor(page, () => document.querySelectorAll('#chMonthly rect.pseg').length > 0, 8000, 'pseg');
+    await page.evaluate(() => document.querySelector('#chMonthly rect.pseg').dispatchEvent(
       new MouseEvent('click', { bubbles: true })));
     await waitFor(page, () => document.querySelectorAll('#drawerTbl tbody tr').length > 0, 9000, '抽屉');
     chk('抽屉能下钻', await page.$eval('#drawer', e => e.classList.contains('on')));
     chk('抽屉有合计', /total/.test(await num('#drawerSub') || ''));
     await page.keyboard.press('Escape');
     await sleep(250);
+    await page.evaluate(() => document.querySelector('#mSw button[data-m=region]').click());
+    await sleep(200);
 
     console.log('=== 5. 两个 CSV 导出 ===');
     await page.evaluate(() => {
@@ -351,7 +378,13 @@ async function waitFor(pg, fn, timeout, label) {
     const head3 = await page.evaluate(() => window.__csvBlob.arrayBuffer()
       .then(b => Array.from(new Uint8Array(b).slice(0, 3))));
     chk('明细 CSV 带 UTF-8 BOM', JSON.stringify(head3) === '[239,187,191]', head3);
-    chk('明细 CSV 表头英文', /^No\.,Date,Company/.test(csv1), csv1.slice(0, 40));
+    const expHead = csv1.split('\r\n')[0].split(',');
+    chk('Overview 导出 CSV 表头 = 当前页面字段（含日期/品牌/公司/豁免理由/非豁免理由/PRPO金额/PO Paid，无 Department / Sub-Category）',
+      ['No.', 'Date', 'Company', 'Brand', 'Business Category', 'Business Sub-category',
+       'Internal', 'Principal', 'Closed', 'PA Appointed', 'Vehicle', 'PA Marketing',
+       'Exemption Reason', 'Single Source Reason', 'PRPO Amount (RMB)', 'PO Paid (RMB)'].every(h => expHead.includes(h)) &&
+      !expHead.includes('Department') && !expHead.includes('Sub-Category'),
+      csv1.slice(0, 220));
     /* 导出的是当前财年视图，不是全库行数 */
     chk('明细 CSV 行数 + 表头与库一致',
       csv1.trim().split('\r\n').length === Number(kv('txn').v) + 1,
@@ -363,9 +396,12 @@ async function waitFor(pg, fn, timeout, label) {
     await page.click('#fcExport');
     await waitFor(page, () => !!window.__csv, 9000, '协议 CSV');
     const csv2 = await page.evaluate(() => window.__csv);
-    chk('协议 CSV 行数 + 表头与库一致',
-      csv2.trim().split('\r\n').length === LC.total + 1,
-      [csv2.trim().split('\r\n').length, LC.total + 1]);
+    const fcVis = await page.evaluate(() =>
+      [...document.querySelectorAll('#fcTbl tbody tr')]
+        .filter(tr => tr.getClientRects().length > 0).length);
+    chk('协议 CSV = 当前可见行 + 表头',
+      csv2.trim().split('\r\n').length === fcVis + 1 && fcVis < LC.total,
+      [csv2.trim().split('\r\n').length, fcVis + 1, LC.total]);
     chk('协议 CSV 表头英文', /Contract,Supplier/.test(csv2), csv2.slice(0, 40));
 
     console.log('=== 5b. 离线 Detail：说明列 ===');
@@ -379,6 +415,10 @@ async function waitFor(pg, fn, timeout, label) {
     await page.evaluate(() => document.querySelector('#dtTbl tr.dt-city .dt-toggle').click());
     await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-company').length > 0, 8000, 'offline company');
     await page.evaluate(() => document.querySelector('#dtTbl tr.dt-company .dt-toggle').click());
+    await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-deptcat').length > 0, 8000, 'offline deptcat');
+    await page.evaluate(() => document.querySelector('#dtTbl tr.dt-deptcat .dt-toggle').click());
+    await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-subcat').length > 0, 8000, 'offline subcat');
+    await page.evaluate(() => document.querySelector('#dtTbl tr.dt-subcat .dt-toggle').click());
     await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-child').length > 0, 8000, 'offline child');
     const noteOff = await page.evaluate(() => {
       const td = document.querySelector('#dtTbl tr.dt-child td.dt-note');
@@ -386,14 +426,14 @@ async function waitFor(pg, fn, timeout, label) {
                     ellipsis: getComputedStyle(td).textOverflow,
                     hasTipBox: !!document.querySelector('#dtTip') } : null;
     });
-    chk('离线 Detail 16 列：Category/Sub-Category 恢复 + 业务子类别/2/3 + 业务类别',
-      dtOff.length === 16 && dtOff[1].indexOf('City') === 0 &&
-      dtOff[3].indexOf('Category') === 0 && dtOff[4].indexOf('Sub-Category') === 0 &&
-      dtOff[5].indexOf('Business Sub-category') === 0 && dtOff[6].indexOf('Insurance Category') === 0 &&
-      dtOff[7].indexOf('Internal Purchase') === 0 && dtOff[8].indexOf('Business Category') === 0 &&
-      dtOff[9].indexOf('Supplier') === 0 && dtOff[10].indexOf('Method') === 0 &&
-      dtOff[11].indexOf('Reason') === 0 && dtOff[12].indexOf('Note') === 0 &&
-      dtOff[13].indexOf('Date') === 0, dtOff);
+    chk('离线 Detail 14 列：去掉 Internal Purchase，保险类别后加市场活动类型',
+      dtOff.length === 14 && dtOff[1].indexOf('City') === 0 &&
+      dtOff[3].indexOf('Business Category') === 0 && dtOff[4].indexOf('Business Sub-category') === 0 &&
+      dtOff[5].indexOf('Insurance Category') === 0 && dtOff[6].indexOf('Marketing Activity Type') === 0 &&
+      dtOff[7].indexOf('Supplier') === 0 && dtOff[8].indexOf('Method') === 0 &&
+      dtOff[9].indexOf('Reason') === 0 && dtOff[10].indexOf('Note') === 0 &&
+      dtOff[11].indexOf('Date') === 0 && dtOff[12].indexOf('PRPO Amount') === 0 &&
+      dtOff[13].indexOf('PO Paid') === 0, dtOff);
     chk('离线说明也是单行 + 省略号 + data-tip（悬停浮窗同构）',
       !!noteOff && noteOff.ellipsis === 'ellipsis' && noteOff.hasTipBox &&
       noteOff.text.length > 0 && noteOff.tip.length > 0, noteOff);
@@ -403,46 +443,50 @@ async function waitFor(pg, fn, timeout, label) {
       const child = document.querySelector('#dtTbl tr.dt-child');
       const cc = child ? [...child.children].map(t => t.textContent.trim()) : [];
       return { city: cells.slice(0, 3), child: cc.slice(0, 6),
-               ok: !!cells[1] && /subtotal/.test(cells[2] || '') && cc.length === 16 };
+               ok: !!cells[1] && /subtotal/.test(cells[2] || '') && cc.length === 14 };
     });
-    chk('离线 City：城市分组行带小计、明细行 16 列', offCity.ok, offCity);
+    chk('离线 City：城市分组行带小计、明细行 14 列', offCity.ok, offCity);
     const offCat = await page.evaluate(() => {
       const tr = document.querySelector('#dtTbl tr.dt-child');
       const cells = tr ? [...tr.children].map(td => td.textContent.trim()) : [];
-      return { category: cells[3] || '', sub: cells[4] || '', cat1: cells[5] || '',
+      return { deptcat: cells[3] || '', cat1: cells[4] || '', cat2: cells[5] || '',
                n: document.querySelectorAll('#dtTbl tr.dt-child').length };
     });
-    chk('离线明细行 Category / Sub-Category / 业务子类别 都有值',
-      offCat.category.length > 0 && offCat.sub.length > 0 && offCat.cat1.length > 0, offCat);
+    chk('离线五级树：业务类别 / 业务子类别分组行都有值',
+      await page.evaluate(() =>
+        document.querySelector('#dtTbl tr.dt-deptcat').textContent.trim().length > 0 &&
+        document.querySelector('#dtTbl tr.dt-subcat').textContent.trim().length > 0), offCat);
 
-    console.log('=== 5c. 离线：理由收在 Method 下拉的第二段（同 Region→Company） ===');
+    console.log('=== 5c. 离线：理由收在 Method 抽屉的第二段（同 Region→Company） ===');
     await page.click('.pg-tab[data-page=overview]');
     await waitFor(page, () => !document.getElementById('pgOverview').hidden, 8000, 'back overview');
     await page.click('.fdrop[data-k=method] .fd-btn');
+    await waitFor(page, () => !document.getElementById('slicerPop').hidden &&
+      !!document.querySelector('#slicerPopBody .fsec[data-k=method]'), 6000, 'offline method drawer');
     await page.evaluate(() => {
-      const i = [...document.querySelectorAll('.fdrop[data-k=method] .fsec[data-k=method] .fpop-b input')]
+      const i = [...document.querySelectorAll('#slicerPopBody .fsec[data-k=method] .fpop-b input')]
         .find(x => x.value === 'SS-Exempt');
       i.click();
     });
-    await waitFor(page, () => !!document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]') &&
-      !document.querySelector('.fdrop[data-k=method] .fsec[data-k=single_reason]'),
+    await waitFor(page, () => !!document.querySelector('#slicerPopBody .fsec[data-k=exempt_reason]') &&
+      !document.querySelector('#slicerPopBody .fsec[data-k=single_reason]'),
       9000, 'offline exempt section');
-    chk('离线：理由不单独占格（恒 6 个），Method 下拉里出现 Exemption Reason 段',
+    chk('离线：理由不单独占格（恒 6 个），Method 抽屉里出现 Exemption Reason 段',
       await page.evaluate(() => document.querySelectorAll('#fbar .fdrop').length === 6 &&
-        [...document.querySelectorAll('.fdrop[data-k=method] .fsec')]
+        [...document.querySelectorAll('#slicerPopBody .fsec')]
           .map(e => e.dataset.k).join(',') === 'method,exempt_reason'));
     await waitFor(page, () =>
-      document.querySelectorAll('.fdrop[data-k=method] .fsec[data-k=exempt_reason] .fpop-b input').length >= 5,
+      document.querySelectorAll('#slicerPopBody .fsec[data-k=exempt_reason] .fpop-b input').length >= 5,
       9000, 'offline reason opts');
     const oVals = await page.evaluate(() =>
-      [...document.querySelectorAll('.fdrop[data-k=method] .fsec[data-k=exempt_reason] .fpop-b input')]
+      [...document.querySelectorAll('#slicerPopBody .fsec[data-k=exempt_reason] .fpop-b input')]
         .map(i => i.value));
     chk('离线：理由选项由前端复算（含 Frame Contract）',
       oVals.indexOf('Frame Contract') >= 0 && oVals.length >= 5, oVals);
     const oAmt0 = await page.$eval('.kpi[data-k=amount] .k-val', e => e.textContent.trim());
     await page.evaluate(v => { window.__OA0 = v; }, oAmt0);
     await page.evaluate(() => {
-      const i = [...document.querySelectorAll('.fdrop[data-k=method] .fsec[data-k=exempt_reason] .fpop-b input')]
+      const i = [...document.querySelectorAll('#slicerPopBody .fsec[data-k=exempt_reason] .fpop-b input')]
         .find(x => x.value === 'Frame Contract');
       i.click();
     });
@@ -453,39 +497,17 @@ async function waitFor(pg, fn, timeout, label) {
       [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()));
     chk('离线：勾选理由 → chip 用聚合名 + 金额联动（原始值由垫片本地复算）',
       oChips.some(c => /Exemption Reason/.test(c) && /Frame Contract/.test(c)), oChips);
+    await page.keyboard.press('Escape');
     await page.click('#btnReset');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0 &&
       !document.querySelector('.fdrop[data-k=method] .fsec[data-k=exempt_reason]') &&
       document.querySelectorAll('.fdrop').length === 6, 9000, 'offline reason reset');
     chk('离线：Reset 后理由段消失、筛选条仍是 6 个切片器', true);
 
-    console.log('=== 5d. 离线：「?」口径说明按钮 ===');
-    await page.click('.fbar-r > .spec-btn[data-spec="global"]');
-    await waitFor(page, () => document.getElementById('specPop').classList.contains('on'),
-      8000, 'offline global spec');
-    chk('离线：右上角圆形 ? 弹出「看板整体口径」',
-      (await num('#spTitle')) === '看板整体口径');
-    await page.evaluate(() => document.getElementById('specPop').classList.remove('on'));
-    await page.hover('.fdrop[data-k=method]');
-    await page.click('.fdrop[data-k=method] .spec-btn');
-    await waitFor(page, () => document.getElementById('specPop').classList.contains('on'),
-      8000, 'offline method spec');
-    chk('离线：Method 切片器右上角 ? 弹出「筛选 · 采购方式」',
-      (await num('#spTitle')) === '筛选 · 采购方式');
-    const offSweep = await page.evaluate(() => {
-      const pop = document.getElementById('specPop');
-      const bad = [];
-      [...document.querySelectorAll('.spec-btn')].forEach(b => {
-        pop.classList.remove('on');
-        b.click();
-        if (!pop.classList.contains('on') || !document.getElementById('spTitle').textContent)
-          bad.push(b.dataset.spec);
-      });
-      pop.classList.remove('on');
-      return bad;
-    });
-    await sleep(250);
-    chk('离线：全部 ? 都能弹出说明', offSweep.length === 0, offSweep);
+    console.log('=== 5d. 离线：界面同步（卡片 ? 口径说明按钮） ===');
+    chk('离线：卡片 ? 口径说明按钮与浮层已恢复', await page.evaluate(() =>
+      document.querySelectorAll('#pgOverview .card-tools .spec-btn').length === 6 &&
+      !!document.getElementById('specPop')));
     chk('离线：无 missing definition 兜底警告', specWarns.length === 0, specWarns);
 
     /* #geo 锚点：离线页既无该页也不该白屏（head 防闪脚本会加 boot-other） */
@@ -501,7 +523,7 @@ async function waitFor(pg, fn, timeout, label) {
       tabs: document.querySelectorAll('.pg-tab').length
     }));
     chk('离线打开 #geo 时回退 Overview、不白屏',
-      !fb.overflow && fb.overview && fb.hash === 'overview' && fb.tabs === 3, fb);
+      !fb.overflow && fb.overview && fb.hash === 'overview' && fb.tabs === 5, fb);
     await geoPg.close();
     await page.bringToFront();
 

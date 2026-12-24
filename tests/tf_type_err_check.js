@@ -1,7 +1,7 @@
 // 改类型报错提示验证：失败要红框给文案，且不能再弹「已改成功」的假提示
 const puppeteer = require("C:/Users/CONG ZHU/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core");
 const fs = require("fs");
-const OUT = "D:/code/采购数据库建设/tf_type_err_result.txt";
+const OUT = "D:/code/采购数据库建设/logs/tf_type_err_result.txt";
 const lines = [];
 const log = s => { lines.push(s); console.log(s); };
 const save = () => fs.writeFileSync(OUT, lines.join("\n"), "utf8");

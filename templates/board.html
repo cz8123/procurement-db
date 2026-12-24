@@ -14,7 +14,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 /* 刷新落在非 Overview 页时，首帧就别画 Overview（board.js 早切完成后移除 class） */
 (function () {
   var h = (location.hash || '').replace(/^#\/?/, '');
-  if (h !== 'detail' && h !== 'framework' && h !== 'geo') return;
+  if (h !== 'detail' && h !== 'supplier' && h !== 'category' && h !== 'framework') return;
   var el = document.documentElement;
   el.classList.add('boot-other');
   setTimeout(function () { el.classList.remove('boot-other'); }, 3000);
@@ -23,55 +23,188 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 </head>
 <body>
 
-<!-- 侧边图标导航：固定左侧，切换页面时所有内容零位移（页签从顶栏移来） -->
-<nav class="side-nav" id="pgTabs" aria-label="Dashboard pages"></nav>
-
-<!-- 固定区：滚动时标题栏 / KPI / 筛选框保持不动 -->
-<div class="sticky-head">
-
-<!-- 顶栏 -->
-<header class="hd">
-  <div class="hd-l">
-    <img class="hd-logo" src="{{ url_for('static', filename='board/logo-sime.png') }}" alt="Sime">
-    <div>
-      <h1>Procurement Data Dashboard</h1>
-      <p class="hd-sub" id="hdSub">Procurement spend analysis · Loading…</p>
-    </div>
-  </div>
-  <div class="hd-r">
-    <label class="sel">
-      <span>Fiscal Year</span>
-      <select id="fySel"></select>
-    </label>
+<!-- 全局左侧控制轨：固定高度无滚动条；取值与当前筛选向右侧抽屉弹出 -->
+<nav class="side-nav" id="pgTabs" aria-label="Dashboard controls">
+  <div class="side-sec-h">View &amp; Basis</div>
+  <div class="side-hd-ctl" id="sideHdCtl">
     <div class="seg" id="curSeg">
       <button data-cur="RM">RM</button>
       <button data-cur="RMB" class="on">RMB</button>
     </div>
-    <button class="btn ghost sm" id="btnRebuild" title="Rebuild dashboard tables from fact tables (after import or first run on a new machine)">重建底表</button>
-    <button class="btn" id="btnExport" title="Export purchase requisition detail for the current fiscal year and filters">Export View</button>
+    <button class="btn ghost sm" id="btnRebuild" title="Rebuild dashboard tables">Rebuild</button>
+  </div>
+  <div class="side-sec-h side-sec-filter">Filters · <span id="sidePgName">Overview</span></div>
+
+  <section class="fbar" id="sideFbar">
+    <!-- 财年下拉 + 日期范围切片器（各页状态独立） -->
+    <div class="side-slicer" id="sideDateSlicer">
+      <div class="ss-h"><span>Fiscal Year</span></div>
+      <button type="button" class="side-drop-btn" id="fyDropBtn" aria-label="Select fiscal years" aria-expanded="false">FY2627</button>
+      <div class="fy-multi" id="fyMulti" role="group" aria-label="Fiscal years" hidden>
+        <button type="button" class="fy-all" id="fyAllBtn">All fiscal years</button>
+      </div>
+      <div class="ss-h"><span id="sideDateLabel">Date Range</span>
+        <button type="button" id="dateClearBtn" title="Clear date range">Clear</button></div>
+      <div class="dr-slider" id="drSlider">
+        <div class="dr-track"></div>
+        <div class="dr-fill" id="drFill"></div>
+        <input type="range" id="drMin" min="0" max="100" value="0" aria-label="Date range start">
+        <input type="range" id="drMax" min="0" max="100" value="100" aria-label="Date range end">
+      </div>
+      <div class="dr-inputs">
+        <input type="date" id="drFrom" class="dt-date-in" aria-label="From date">
+        <span class="dt-date-sep">~</span>
+        <input type="date" id="drTo" class="dt-date-in" aria-label="To date">
+      </div>
+    </div>
+
+    <!-- 共享切片器入口：Overview / Company / Suppliers / Category 统一使用，状态各自独立 -->
+    <div class="side-shared" id="sideShared">
+      <div class="fbar-in" id="fbar"></div>
+    </div>
+
+    <button type="button" class="side-drop-btn" id="activeBtn" title="View active filters">
+      Active filters <span class="side-badge" id="activeCnt">0</span>
+    </button>
+
+    <!-- 各页面专属三段开关与操作：按当前页显隐，节点与事件绑定完全保留 -->
+    <div class="side-pane" data-pane="overview">
+      <div class="fbar-capsule" id="fbarCapsule"></div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="btnReset" title="Reset all filters on this page">Reset</button>
+        <button class="btn" id="btnExport" title="Export current view as CSV">Export View</button>
+      </div>
+    </div>
+
+    <div class="side-pane" data-pane="detail" hidden>
+      <div class="fbar-capsule" id="dtToggles"></div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="dtReset" title="Clear column filters">Reset</button>
+        <button class="btn" id="dtExport" title="Export Company view as CSV">Export View</button>
+      </div>
+    </div>
+
+    <div class="side-pane" data-pane="supplier" hidden>
+      <div class="fbar-capsule" id="supToggles"></div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="supReset" title="Clear By Supplier column filters">Reset</button>
+        <button class="btn" id="supExport" title="Export By Supplier view as CSV">Export View</button>
+      </div>
+    </div>
+
+    <div class="side-pane" data-pane="category" hidden>
+      <div class="fbar-capsule" id="catToggles"></div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="catReset" title="Clear By Category column filters">Reset</button>
+        <button class="btn" id="catExport" title="Export By Category view as CSV">Export View</button>
+      </div>
+    </div>
+
+    <div class="side-pane" data-pane="framework" hidden>
+      <div class="fc-side-filters">
+        <input id="fcQ" class="mini-inp fc-hinp" type="search" placeholder="Search contract">
+        <input id="fcSup" class="mini-inp fc-hinp" type="search" placeholder="Search supplier">
+        <select id="fcType" class="mini-sel fc-hsel"><option value="">All types</option></select>
+        <select id="fcStatus" class="mini-sel fc-hsel">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="expiring">Expiring ≤ 90 days</option>
+          <option value="expired">Expired</option>
+        </select>
+      </div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="fcReset">Reset</button>
+        <button class="btn" id="fcExport" title="Export current view as CSV">Export View</button>
+      </div>
+    </div>
+
+    <!-- 侧栏底部常驻：当前页已激活筛选条件（点 × 直接移除） -->
+    <div class="side-active" id="sideActive" hidden>
+      <div class="sa-h">Active filters <span class="sa-badge" id="sideActiveCnt">0</span></div>
+      <div class="chips" id="sideActiveList"></div>
+    </div>
+
+    <!-- 隐藏镜像控件与 chips 宿主：保留既有事件绑定，抽屉打开时按页搬入 -->
+    <div class="side-shadow" hidden>
+      <label class="sel" hidden><select id="fySel"></select></label>
+      <label class="sel" hidden><select id="dtFy"></select></label>
+      <label class="sel" hidden><select id="supFy"></select></label>
+      <label class="sel" hidden><select id="catFy"></select></label>
+      <input type="date" id="dtFrom"><input type="date" id="dtTo">
+      <input type="date" id="supFrom"><input type="date" id="supTo">
+      <input type="date" id="catFrom"><input type="date" id="catTo">
+      <input type="date" id="fcFrom"><input type="date" id="fcTo">
+      <span id="dtFbarEmpty" hidden></span><span id="supFbarEmpty" hidden></span><span id="catFbarEmpty" hidden></span>
+      <div class="chips" id="chips"></div>
+      <div class="chips" id="dtChips"></div>
+      <div class="chips" id="supChips"></div>
+      <div class="chips" id="catChips"></div>
+      <div class="chips" id="geoChips"></div>
+    </div>
+  </section>
+</nav>
+
+<!-- 右侧抽屉：切片器取值 / 财年下拉 / 当前筛选（避免侧栏滚动与格子内挤叠） -->
+<aside class="side-drawer" id="slicerPop" hidden aria-label="Filter panel">
+  <div class="sd-h">
+    <h3 id="slicerPopTitle">Filters</h3>
+    <button type="button" class="icon" id="slicerPopClose" title="Close">×</button>
+  </div>
+  <div class="sd-b" id="slicerPopBody"></div>
+</aside>
+<div class="side-mask" id="slicerMask" hidden></div>
+<div class="fy-banner" id="fyBanner" role="status" aria-live="polite"></div>
+
+<!-- Visual details (?) -->
+<div class="spec-pop" id="specPop" aria-hidden="true">
+  <div class="sp-head">
+    <div>
+      <h4 id="spTitle">Visual details</h4>
+      <p id="spSource"></p>
+    </div>
+    <button class="icon" id="spClose" title="Close">×</button>
+  </div>
+  <div class="sp-body">
+    <div class="sp-sec">
+      <div class="sp-sec-t">How this is calculated</div>
+      <ul class="sp-notes" id="spNotes"></ul>
+    </div>
+    <div class="sp-sec">
+      <div class="sp-sec-t">Fields used</div>
+      <div class="sp-fields" id="spFields"></div>
+    </div>
+    <div class="sp-sec">
+      <div class="sp-sec-t">Active filters</div>
+      <div class="sp-kv" id="spParams"></div>
+      <div class="sp-hint" id="spHint"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 固定区：横贯整页的标题栏 / 页签连接带 / KPI -->
+<div class="sticky-head">
+
+<!-- 标题栏（横贯整页；参考示例图：左侧品牌区 + 右侧两段式文件夹页签） -->
+<header class="hd">
+  <div class="hd-l">
+    <img class="hd-logo" src="{{ url_for('static', filename='board/logo-sime.png') }}" alt="Sime">
+    <div class="hd-titles">
+      <h1>Procurement</h1>
+    </div>
+  </div>
+  <div class="hd-r">
+    <div class="pg-tab-list" id="pgTabList" role="tablist" aria-label="Dashboard pages"></div>
   </div>
 </header>
 
 <!-- KPI -->
 <section class="kpis" id="kpis"></section>
 
-<!-- 筛选：上排切片器 + 右侧操作，下排已选条件（chips） -->
-<section class="fbar">
-  <div class="fbar-top">
-    <div class="fbar-in" id="fbar"></div>
-    <div class="fbar-r">
-      <button class="spec-btn" data-spec="global" title="How the whole dashboard is calculated">?</button>
-      <button class="btn ghost" id="btnReset">Reset Filters</button>
-    </div>
-  </div>
-  <div class="chips" id="chips"></div>
-</section>
-
 </div><!-- /.sticky-head -->
 
 <!-- 主区 -->
 <main class="grid" id="pgOverview">
-  <section class="card g6">
+  <section class="card g6" id="monthlyCard">
     <div class="card-h">
       <h2 id="mTitle">Monthly Spend by Region</h2>
       <div class="card-tools">
@@ -79,16 +212,19 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
           <button type="button" data-m="region" class="on">Region</button>
           <button type="button" data-m="pair">Total vs Framework</button>
         </div>
-        <button class="spec-btn" data-spec="monthly" title="View calculation logic">?</button>
         <span class="v-slot"><button type="button" class="v-ico v-back" data-clear="region" data-drill="up" hidden
                 aria-label="Drill up" title="Drill up"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
                aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button></span>
+        <span class="v-slot"><button type="button" class="v-ico v-down" data-drill="down" hidden
+                aria-label="Go to next level" title="Drill down to next level"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true"><path d="M12 4v15"/><path d="m19 12-7 7-7-7"/></svg></button></span>
         <span class="v-tools"><button type="button" class="v-ico v-flt" data-flt="monthly"
                 aria-label="Filters affecting this visual" title="Filters affecting this visual"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
         <button type="button" class="v-ico v-hl" data-hl="1"
-                aria-label="Highlight" title="Highlight: click a bar to dim the rest"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                aria-label="Highlight" title="Cross-highlight: dim other items"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button></span>
       </div>
     </div>
@@ -102,7 +238,6 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
     <div class="card-h">
       <h2>Spend by Expense Type</h2>
       <div class="card-tools">
-        <button class="spec-btn" data-spec="donut" title="View calculation logic">?</button>
                 <button type="button" class="v-ico v-back" data-clear="expense" data-drill="up" hidden aria-label="Drill up" title="Drill up">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
@@ -111,7 +246,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
-        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Highlight: click a bar to dim the rest">
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Cross-highlight: dim other items">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
@@ -125,12 +260,11 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
     <div class="card-h">
       <h2 id="mDonutTitle">Spend by Method</h2>
       <div class="card-tools">
-        <button class="spec-btn" data-spec="methodDonut" title="View calculation logic">?</button>
                 <button type="button" class="v-ico v-back" data-clear="method" data-drill="up" hidden aria-label="Drill up" title="Drill up">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
-        <button type="button" class="v-ico v-down" data-drill="down" hidden aria-label="Go to next level" title="Go to next level">
+        <button type="button" class="v-ico v-down" data-drill="down" hidden aria-label="Go to next level" title="Drill down to next level">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M12 4v15"/><path d="m19 12-7 7-7-7"/></svg></button>
@@ -138,7 +272,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
-        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Highlight: click a bar to dim the rest">
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Cross-highlight: dim other items">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
@@ -148,53 +282,11 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
     <div class="legend-list" id="methodDonutLegend"></div>
   </section>
 
-  <section class="card g7">
-    <div class="card-h">
-      <h2 id="pTitle">Business Category Spend (Pareto)</h2>
-      <div class="card-tools">
-        <button class="spec-btn" data-spec="pareto" title="View calculation logic">?</button>
-        <span class="hint">Bars = spend · line = cumulative %</span>
-                <button type="button" class="v-ico v-back" data-clear="category" data-drill="up" hidden aria-label="Drill up" title="Drill up">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
-             aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
-        <button type="button" class="v-ico v-down" data-drill="down" hidden aria-label="Go to next level" title="Go to next level">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
-             aria-hidden="true"><path d="M12 4v15"/><path d="m19 12-7 7-7-7"/></svg></button>
-        <button type="button" class="v-ico v-flt" data-flt="pareto" aria-label="Filters affecting this visual" title="Filters affecting this visual">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
-             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
-        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Highlight: click a bar to dim the rest">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
-             aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
-      </div>
-    </div>
-    <div class="chart" id="chPareto" data-empty="No category data"></div>
-  </section>
-
-  <section class="card g5">
-    <div class="card-h">
-      <h2>Top 10 Suppliers</h2>
-      <div class="card-tools">
-        <button class="spec-btn" data-spec="top" title="View calculation logic">?</button>
-        <button type="button" class="v-ico v-flt" data-flt="top" aria-label="Filters affecting this visual" title="Filters affecting this visual">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
-             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
-      </div>
-    </div>
-    <div class="chart" id="chTop" data-empty="No supplier data"></div>
-  </section>
-
   <section class="card g6" id="catCard">
     <div class="card-h">
-      <h2>Category Details <span class="card-note">· dept → business category 1 · click a row to cross-filter</span></h2>
+      <h2>Category Details</h2>
       <div class="card-tools">
-        <input id="catQ" class="mini-inp" type="search" placeholder="Search dept or category 1" title="Filter by department or business category 1">
-        <button class="spec-btn" data-spec="catdetail" title="View calculation logic">?</button>
+        <input id="catQ" class="mini-inp" type="search" placeholder="Search dept or category 1" title="Search department or category">
         <button type="button" class="v-ico v-back" data-clear="cat1" data-drill="up" hidden aria-label="Drill up" title="Drill up">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
@@ -207,7 +299,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
-        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Highlight: click a bar to dim the rest">
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Cross-highlight: dim other items">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
@@ -219,20 +311,51 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
         <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3 3.2"/>
       </svg>
       <button type="button" class="xbtn" data-xall="1"
-              title="Expand every department in Category Details">Expand all</button>
+              title="Expand all departments">Expand all</button>
       <i class="xsep"></i>
       <button type="button" class="xbtn" data-xall="0"
-              title="Collapse all departments in Category Details">Collapse all</button>
+              title="Collapse all departments">Collapse all</button>
     </div>
     <div class="cd-wrap" id="chCat"></div>
   </section>
 
-  <section class="card g6" id="heatCard">
+  <section class="card g6">
     <div class="card-h">
-      <h2>Top 10 Suppliers × Business Sub-category</h2>
+      <h2 id="pTitle">Business Category Spend (Pareto)</h2>
       <div class="card-tools">
-        <button class="spec-btn" data-spec="heat" title="View calculation logic">?</button>
-        <span class="hint">Cell shading = spend</span>
+                <button type="button" class="v-ico v-back" data-clear="category" data-drill="up" hidden aria-label="Drill up" title="Drill up">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+        <button type="button" class="v-ico v-down" data-drill="down" hidden aria-label="Go to next level" title="Drill down to next level">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 4v15"/><path d="m19 12-7 7-7-7"/></svg></button>
+        <button type="button" class="v-ico v-flt" data-flt="pareto" aria-label="Filters affecting this visual" title="Filters affecting this visual">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="Cross-highlight: dim other items">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
+      </div>
+    </div>
+    <div class="chart" id="chPareto" data-empty="No category data"></div>
+  </section>
+
+  <section class="card g12" id="heatCard">
+    <div class="card-h">
+      <h2 id="heatTitle">Top 10 Suppliers × Business Category</h2>
+      <div class="card-tools">
+        <select id="heatN" class="mini-sel" aria-label="Number of top suppliers" title="Select top suppliers">
+          <option value="5">Top 5</option><option value="10" selected>Top 10</option>
+          <option value="15">Top 15</option><option value="20">Top 20</option>
+        </select>
+        <select id="heatDim" class="mini-sel" aria-label="Column dimension" title="Switch column dimension">
+          <option value="cat" selected>Business Category</option>
+          <option value="sub">Business Sub-category</option>
+        </select>
         <button type="button" class="v-ico v-flt" data-flt="heat" aria-label="Filters affecting this visual" title="Filters affecting this visual">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
@@ -240,31 +363,18 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       </div>
     </div>
     <div class="chart heat-wrap" id="chHeat" data-empty="No cross data"></div>
+    <div class="heat-legend" id="heatLegend" aria-hidden="true"></div>
   </section>
 
 </main>
 
-<!-- 第二页：Detail 大表格（每列可搜索 / 筛选 / 排序） -->
+<!-- 第二页：Company 大表格（每列可搜索 / 筛选 / 排序；筛选控制集中在侧边栏） -->
 <main class="page" id="pgDetail" hidden>
-  <!-- 固定筛选信息栏：与 Overview 的 chips 同步，显示当前全局筛选；
-       Detail 自己的日期/列筛选另在卡片头显示。放在滚动容器外、卡片之上。 -->
-  <div class="dt-fbar" id="dtFbar">
-    <span class="dt-fbar-t">当前筛选</span>
-    <div class="dt-toggles" id="dtToggles"></div>
-    <div class="chips" id="dtChips"></div>
-    <span class="dt-fbar-empty" id="dtFbarEmpty">全部数据（未设置筛选）</span>
-  </div>
   <section class="card dt-card">
     <div class="card-h">
-      <h2>Detail</h2>
+      <h2>Company</h2>
       <div class="card-tools">
-        <label class="dt-date"><span>Date</span>
-          <input type="date" id="dtFrom" class="dt-date-in" aria-label="From date">
-          <span class="dt-date-sep">~</span>
-          <input type="date" id="dtTo" class="dt-date-in" aria-label="To date">
-        </label>
         <span class="dt-meta" id="dtMeta"></span>
-        <button class="btn ghost" id="dtReset" title="Clear all column filters">Clear filters</button>
       </div>
     </div>
     <!-- 表头工具条：一层可展开的父级（Region→Company→Category）统一全开 / 全收 -->
@@ -274,10 +384,10 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
         <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3-3.2"/>
       </svg>
       <button type="button" class="xbtn" data-xall="1"
-              title="Expand every region, company and category (detail rows stay collapsed)">Expand all</button>
+              title="Expand to business category level">Expand all</button>
       <i class="xsep"></i>
       <button type="button" class="xbtn" data-xall="0"
-              title="Collapse everything back to regions">Collapse all</button>
+              title="Collapse to region level">Collapse all</button>
     </div>
     <div class="dt-wrap">
       <table class="dt-tbl" id="dtTbl"><thead></thead><tbody></tbody><tfoot></tfoot></table>
@@ -286,40 +396,82 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
   </section>
 </main>
 
-<!-- 第三页：Framework（协议卡独立在这里，Overview 不再显示） -->
+<!-- By Supplier 页：结构与 Detail 页一致（展开工具条 + 表格滚动区；筛选集中在侧边栏） -->
+<main class="page" id="pgSupplier" hidden>
+  <section class="card dt-card sup-card" id="supCard">
+    <div class="card-h">
+      <h2>By Supplier</h2>
+      <div class="card-tools">
+        <span class="dt-meta" id="supMeta"></span>
+      </div>
+    </div>
+    <div class="xbar" id="supXbar">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3-3.2"/>
+      </svg>
+      <button type="button" class="xbtn" data-xall="1"
+              title="Expand all supplier groups">Expand all</button>
+      <i class="xsep"></i>
+      <button type="button" class="xbtn" data-xall="0"
+              title="Collapse all supplier groups">Collapse all</button>
+    </div>
+    <div class="sup-wrap">
+      <table class="sup-tbl" id="supTbl">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+      <div class="sup-more" id="supMore" hidden></div>
+      <div class="dt-pop" id="supPop" hidden></div>
+    </div>
+  </section>
+</main>
+
+<!-- Category 页：与 Suppliers 页同结构，筛选集中在侧边栏 -->
+<main class="page" id="pgCategory" hidden>
+  <section class="card dt-card sup-card" id="byCatCard">
+    <div class="card-h">
+      <h2>By Category</h2>
+      <div class="card-tools">
+        <span class="dt-meta" id="catMeta"></span>
+      </div>
+    </div>
+    <div class="xbar" id="byCatXbar">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3 3.2"/>
+      </svg>
+      <button type="button" class="xbtn" data-xall="1"
+              title="Expand all business categories">Expand all</button>
+      <i class="xsep"></i>
+      <button type="button" class="xbtn" data-xall="0"
+              title="Collapse all business categories">Collapse all</button>
+    </div>
+    <div class="sup-wrap">
+      <table class="sup-tbl" id="catTbl">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+      <div class="sup-more" id="catMore" hidden></div>
+      <div class="dt-pop" id="catPop" hidden></div>
+    </div>
+  </section>
+</main>
+
+<!-- Framework 页（协议卡独立在这里，Overview 不再显示） -->
 <main class="page" id="pgFramework" hidden>
   <section class="card" id="fcCard">
     <div class="card-h">
-      <h2>Framework Agreements <span class="card-note">· Separate source · 190 agreements · PA counts framework-contract POs only</span></h2>
+      <h2>Framework Agreements</h2>
       <div class="card-tools">
-        <button class="spec-btn" data-spec="contracts" title="View calculation logic">?</button>
-        <span class="date-range">
-          <input id="fcFrom" class="mini-inp" type="date" title="Start date from">
-          <span>–</span>
-          <input id="fcTo" class="mini-inp" type="date" title="Start date to">
-        </span>
-        <button class="btn ghost sm" id="fcReset">Reset</button>
-        <button class="btn ghost sm" id="fcExport">Export</button>
         <button type="button" class="v-ico v-flt" data-flt="contracts" aria-label="Filters affecting this visual" title="Filters affecting this visual">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
              aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
       </div>
     </div>
-    <!-- 四个局部筛选的去处：Type / Status 是列头漏斗的下拉，
-         Contract / Supplier 是列头漏斗里的搜索框。控件节点常驻这个隐藏池
-         （事件绑定不会丢），打开浮层时再搬进 .fc-pop，关闭后搬回来。 -->
-    <span class="fc-hdr-pool" id="fcHdrPool" hidden>
-      <input id="fcQ" class="mini-inp fc-hinp" type="search" placeholder="Search contract">
-      <input id="fcSup" class="mini-inp fc-hinp" type="search" placeholder="Search supplier">
-      <select id="fcType" class="mini-sel fc-hsel"><option value="">All types</option></select>
-      <select id="fcStatus" class="mini-sel fc-hsel">
-        <option value="">All statuses</option>
-        <option value="active">Active</option>
-        <option value="expiring">Expiring ≤ 90 days</option>
-        <option value="expired">Expired</option>
-      </select>
-    </span>
+    <!-- 空隐藏池：保留供列头浮层回收控件节点（控件本体已移入侧边栏） -->
+    <span class="fc-hdr-pool" id="fcHdrPool" hidden></span>
     <div class="fc-summary" id="fcSummary"></div>
     <div class="tbl-wrap">
       <table class="tbl fc-tbl" id="fcTbl">
@@ -337,6 +489,9 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
     <div class="card-h">
       <h2>Spend Map <span class="card-note" id="geoSub">· company city · YoY</span></h2>
       <div class="card-tools">
+        <label class="geo-metric"><span>Fiscal Year</span>
+          <select id="geoFy" class="mini-sel" aria-label="Geo fiscal year"></select>
+        </label>
         <label class="geo-metric"><span>Metric</span>
           <select id="geoMetric" class="mini-sel">
             <option value="prpo">PRPO Spend</option>
@@ -345,7 +500,6 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
             <option value="inadequate">SS - Inadequate Competition</option>
           </select>
         </label>
-        <button type="button" class="spec-btn" data-spec="geo" title="View calculation logic">?</button>
       </div>
     </div>
     <div class="geo-body">
@@ -397,35 +551,6 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
 <div class="tip" id="tip"></div>
 <div class="toast" id="toast"></div>
-<!-- 财年切换顶部提示：慢刷新期间常驻，数据落地后短暂显示再淡出 -->
-<div class="fy-banner" id="fyBanner" role="status" aria-live="polite"></div>
-
-<!-- 取值计算逻辑说明 -->
-<div class="spec-pop" id="specPop" aria-hidden="true">
-  <div class="sp-head">
-    <div>
-      <h4 id="spTitle">计算逻辑</h4>
-      <p id="spSource"></p>
-    </div>
-    <button class="icon" id="spClose" title="Close">×</button>
-  </div>
-  <div class="sp-body">
-    <div class="sp-sec">
-      <div class="sp-sec-t">这个数是怎么来的</div>
-      <ul class="sp-notes" id="spNotes"></ul>
-    </div>
-    <div class="sp-sec">
-      <div class="sp-sec-t">用了哪些数据库字段</div>
-      <div class="sp-fields" id="spFields"></div>
-    </div>
-    <div class="sp-sec">
-      <div class="sp-sec-t">当前生效的条件</div>
-      <div class="sp-kv" id="spParams"></div>
-      <div class="sp-hint" id="spHint"></div>
-    </div>
-  </div>
-</div>
-
 <!-- 视觉对象筛选浮层（PBI 头部漏斗）：列出影响这张图的切片器 / 全局筛选 / 本图局部筛选 -->
 <div class="vt-pop" id="vtPop" hidden></div>
 

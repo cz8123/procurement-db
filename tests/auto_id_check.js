@@ -1,7 +1,7 @@
 // 新增行自增主键验证：维度表（INTEGER PRIMARY KEY AUTOINCREMENT）新增行不应要求手填 ID
 const puppeteer = require("C:/Users/CONG ZHU/.workbuddy/binaries/node/workspace/node_modules/puppeteer-core");
 const fs = require("fs");
-const OUT = "D:/code/采购数据库建设/auto_id_result.txt";
+const OUT = "D:/code/采购数据库建设/logs/auto_id_result.txt";
 const lines = [];
 const log = s => { lines.push(s); console.log(s); };
 const save = () => fs.writeFileSync(OUT, lines.join("\n"), "utf8");

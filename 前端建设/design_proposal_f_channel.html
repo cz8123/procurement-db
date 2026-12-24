@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方案 F · Competitive Marketing 渠道脉冲</title>
+<style>
+:root{
+  --canvas:#F2F4F7; --card:#FFFFFF; --line:#E3E7EE; --line-2:#EEF1F5;
+  --ink:#1C2733; --ink-2:#3B4859; --muted:#6E7A8B;
+  --indigo:#1B2A6B; --cyan:#00A4BD; --aqua:#38C6E8; --sky:#5D9CEC;
+  --warm:#D95F43; --radius:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font:13px/1.45 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer;color:inherit}
+.f-head{height:62px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 24px;position:sticky;top:0;z-index:20}
+.f-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14.5px;white-space:nowrap}
+.f-mark{width:26px;height:26px;border-radius:5px;background:var(--indigo);color:#fff;display:grid;place-items:center;font-size:10.5px;font-weight:800;letter-spacing:.4px}
+.f-h1{font-size:13px;font-weight:650;color:var(--ink)}
+.f-h2{font-size:11px;color:var(--muted);margin-left:-10px}
+.f-right{margin-left:auto;display:flex;align-items:center;gap:9px}
+.f-chip{border:1px solid var(--line);background:#fff;border-radius:6px;padding:6px 11px;font-size:11.5px;color:var(--ink-2);white-space:nowrap}
+.f-chip.on{background:var(--indigo);border-color:var(--indigo);color:#fff;font-weight:600}
+.f-primary{background:var(--indigo);color:#fff;border:0;border-radius:6px;padding:7px 14px;font-size:12px;font-weight:600}
+.f-wrap{display:grid;grid-template-columns:182px minmax(0,1fr);gap:14px;padding:14px 20px 26px;align-items:start}
+.f-rail{display:flex;flex-direction:column;gap:10px}
+.f-kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:13px 14px 13px 18px;position:relative;overflow:hidden;cursor:pointer;transition:border-color .15s}
+.f-kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--bar)}
+.f-kpi.sel{border-color:var(--bar);box-shadow:inset 0 0 0 1px var(--bar)}
+.f-kpi-lbl{font-size:11.5px;color:var(--ink-2)}
+.f-kpi-val{font-size:24px;font-weight:650;letter-spacing:-.4px;margin:5px 0 7px;font-variant-numeric:tabular-nums}
+.f-kpi-yoy{font-size:10.5px;color:var(--indigo);border-top:1px solid var(--line-2);padding-top:7px}
+.f-kpi-yoy.neg{color:var(--warm)}
+.f-main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.f-row{display:grid;gap:14px}
+.f-row.top{grid-template-columns:1.05fr 1.45fr}
+.f-row.mid{grid-template-columns:1fr}
+.f-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;min-width:0}
+.f-ct{font-size:12.5px;font-weight:650;color:var(--ink)}
+.f-cs{font-size:11px;color:var(--muted);margin-top:1px}
+.f-headrow{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+.f-det{background:var(--indigo);color:#fff;border:0;border-radius:6px;padding:6px 11px;font-size:11px;font-weight:600;white-space:nowrap}
+.f-donut{display:flex;align-items:center;gap:14px}
+.f-donut svg{flex:0 0 168px}
+.f-legend{display:flex;flex-direction:column;gap:8px;font-size:11.5px;color:var(--ink-2);flex:1;min-width:0}
+.f-legend div{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.f-legend i{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+.f-legend b{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--ink)}
+.f-bars{display:flex;flex-direction:column;gap:7px;margin-top:6px}
+.f-b{display:grid;grid-template-columns:124px 1fr 58px;gap:8px;align-items:center;font-size:11px}
+.f-b span{color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f-b .track{height:11px;background:var(--line-2);border-radius:2px;overflow:hidden}
+.f-b .track i{display:block;height:100%;border-radius:2px}
+.f-b b{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);font-weight:600}
+.f-chart{width:100%;display:block}
+.f-ledger{margin-top:0}
+.f-ledger table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px}
+.f-ledger th{background:#FAFBFD;border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;color:var(--muted);font-weight:600;white-space:normal;line-height:1.25}
+.f-ledger td{border-bottom:1px solid var(--line-2);padding:7px 6px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f-ledger td.num{text-align:right;font-variant-numeric:tabular-nums}
+.f-tip{position:fixed;z-index:60;background:#1C2733;color:#fff;padding:7px 11px;border-radius:5px;font-size:11.5px;display:none;pointer-events:none;box-shadow:0 6px 18px rgba(20,30,45,.24)}
+.f-foot{font-size:11px;color:var(--muted);padding:0 22px 18px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:1180px){.f-row.top{grid-template-columns:1fr}.f-wrap{grid-template-columns:1fr}.f-rail{flex-direction:row;overflow:auto}.f-kpi{min-width:160px}}
+@media(max-width:680px){.f-head{gap:8px;padding:0 12px;height:auto;min-height:56px;flex-wrap:wrap;padding-top:8px;padding-bottom:8px}.f-h2{display:none}.f-wrap{padding:12px}}
+</style>
+</head>
+<body>
+<header class="f-head">
+  <div class="f-brand"><span class="f-mark">SIME</span><span>Procurement</span></div>
+  <div class="f-h1">Executive Overview</div>
+  <div class="f-h2">FY2627 · 31 Dec 2026, in the last 12 months</div>
+  <div class="f-right">
+    <button class="f-chip on" data-sc="fy">FY2627</button>
+    <button class="f-chip" data-sc="tri">Switch 口径</button>
+    <button class="f-chip" data-sc="mkt">PA Marketing</button>
+    <button class="f-primary">Export view</button>
+  </div>
+</header>
+
+<div class="f-wrap">
+  <aside class="f-rail" id="rail"></aside>
+  <main class="f-main">
+    <section class="f-row top">
+      <div class="f-card">
+        <div class="f-headrow"><div><div class="f-ct">Units Sold</div><div class="f-cs">by Business Category</div></div><button class="f-det">Details</button></div>
+        <div class="f-donut">
+          <svg viewBox="0 0 168 168" width="168" height="168" aria-label="业务类别占比">
+            <circle cx="84" cy="84" r="62" fill="none" stroke="#EEF1F5" stroke-width="22"/>
+            <circle cx="84" cy="84" r="62" fill="none" stroke="#1B2A6B" stroke-width="22" stroke-dasharray="232 388" transform="rotate(-90 84 84)" data-t="销售 / 整车采购 占 59.8%"/>
+            <circle cx="84" cy="84" r="62" fill="none" stroke="#00A4BD" stroke-width="22" stroke-dasharray="89 388" stroke-dashoffset="-232" transform="rotate(-90 84 84)" data-t="售后 / 维修保养 占 22.9%"/>
+            <circle cx="84" cy="84" r="62" fill="none" stroke="#38C6E8" stroke-width="22" stroke-dasharray="44 388" stroke-dashoffset="-321" transform="rotate(-90 84 84)" data-t="行政 / 车辆加油 占 11.3%"/>
+            <circle cx="84" cy="84" r="62" fill="none" stroke="#9FD7E8" stroke-width="22" stroke-dasharray="23 388" stroke-dashoffset="-365" transform="rotate(-90 84 84)" data-t="市场 / 市场活动 占 6.0%"/>
+            <text x="84" y="80" text-anchor="middle" font-size="21" font-weight="650" fill="#1C2733">¥206.2M</text>
+            <text x="84" y="98" text-anchor="middle" font-size="10.5" fill="#6E7A8B">PRPO Amount</text>
+          </svg>
+          <div class="f-legend">
+            <div><i style="background:#1B2A6B"></i>销售 · 整车采购<b>59.8%</b></div>
+            <div><i style="background:#00A4BD"></i>售后 · 维修保养<b>22.9%</b></div>
+            <div><i style="background:#38C6E8"></i>行政 · 车辆加油<b>11.3%</b></div>
+            <div><i style="background:#9FD7E8"></i>市场 · 市场活动<b>6.0%</b></div>
+          </div>
+        </div>
+      </div>
+      <div class="f-card">
+        <div class="f-headrow"><div><div class="f-ct">Units Sold</div><div class="f-cs">by Product and Channel</div></div><button class="f-det">Details</button></div>
+        <div class="f-bars" id="bars"></div>
+      </div>
+    </section>
+
+    <section class="f-row mid">
+      <div class="f-card">
+        <div class="f-headrow"><div><div class="f-ct">Units Sold</div><div class="f-cs">by Months and Channel · 平滑折线，末端直标系列</div></div><button class="f-det">Details</button></div>
+        <svg class="f-chart" id="line" viewBox="0 0 1080 226" preserveAspectRatio="none" role="img" aria-label="月度支出趋势"></svg>
+      </div>
+    </section>
+
+    <section class="f-card f-ledger">
+      <div class="f-headrow"><div><div class="f-ct">Company Details</div><div class="f-cs">14 列 · 金额列保留条件格式，点击列头下钻单据</div></div><button class="f-chip">仅看异常</button></div>
+      <div style="overflow:auto"><table>
+        <colgroup><col style="width:5%"><col style="width:5%"><col style="width:8%"><col style="width:7.5%"><col style="width:8.5%"><col style="width:7.5%"><col style="width:8.5%"><col style="width:10%"><col style="width:5%"><col style="width:5.5%"><col style="width:9.5%"><col style="width:6%"><col style="width:7%"><col style="width:7%"></colgroup>
+        <thead><tr><th>Region</th><th>City</th><th>Company</th><th>Business Category</th><th>Business Sub-category</th><th>Insurance Category</th><th>Marketing Activity Type</th><th>Supplier</th><th>Method</th><th>Reason</th><th>Note</th><th>Date</th><th>PRPO Amount</th><th>PO Paid</th></tr></thead>
+        <tbody>
+          <tr><td>South</td><td>Shenzhen</td><td>深圳启悦</td><td>销售</td><td>整车采购</td><td></td><td></td><td>深圳宝创</td><td>Direct</td><td>新车交付</td><td>PR2026-00812</td><td>2026-11-28</td><td class="num">¥1,280,000</td><td class="num">¥980,000</td></tr>
+          <tr><td>East</td><td>Shanghai</td><td>上海森那美</td><td>售后</td><td>维修保养</td><td>商业险</td><td></td><td>上海锦天</td><td>Frame</td><td>常规保养</td><td>PR2026-00809</td><td>2026-11-26</td><td class="num">¥86,400</td><td class="num">¥72,100</td></tr>
+          <tr><td>South</td><td>Guangzhou</td><td>广州富悦</td><td>行政</td><td>车辆加油</td><td></td><td></td><td>中石化</td><td>Direct</td><td>自有车辆油卡</td><td>PR2026-00805</td><td>2026-11-24</td><td class="num">¥32,600</td><td class="num">¥32,600</td></tr>
+          <tr><td>North</td><td>Beijing</td><td>北京启悦</td><td>市场</td><td>市场活动</td><td></td><td>厂家联合</td><td>区域广告</td><td>Frame</td><td>区域联合活动</td><td>PR2026-00801</td><td>2026-11-21</td><td class="num">¥385,613.57</td><td class="num">¥210,000</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+  </main>
+</div>
+<div class="f-foot"><span>示意数据 · 保留生产口径与真实列名；6 开关三段式语义见「Switch 口径」</span><span>SIME Procurement · Modern Visual Defaults</span></div>
+<div class="f-tip" id="tip"></div>
+
+<script>
+var KPIS=[
+  ["PRPO Amount","¥206.2M","Units YoY Change 7.7%",false,"#1B2A6B"],
+  ["PO Paid","¥84.6M","Units YoY Change 12.8%",false,"#00A4BD"],
+  ["Suppliers","1,041","Units YoY Change 5.1%",false,"#00A4BD"],
+  ["Stores","52","Units YoY Change 19.3%",false,"#38C6E8"],
+  ["Frame Execution","37.45%","Units YoY Change 5.4%",true,"#38C6E8"]
+];
+document.getElementById("rail").innerHTML=KPIS.map(function(k,i){
+  return '<div class="f-kpi'+(i===0?' sel':'')+'" style="--bar:'+k[4]+'"><div class="f-kpi-lbl">'+k[0]+'</div><div class="f-kpi-val">'+k[1]+'</div><div class="f-kpi-yoy'+(k[3]?' neg':'')+'">'+k[2]+'</div></div>';
+}).join("");
+document.getElementById("rail").addEventListener("click",function(e){var k=e.target.closest(".f-kpi");if(!k)return;this.querySelectorAll(".f-kpi").forEach(function(x){x.classList.remove("sel")});k.classList.add("sel")});
+
+var BAR=[["Maximum UM-70",2140,0],["Maximum UM-54",1820,0],["Maximus UM-12",1680,0],["Primum UM-13",1520,0],["Maximum UM-50",1330,0],["Maximum UM-56",980,1],["Maximum UM-14",840,1],["Allegro UM-63",760,1],["Primum UM-07",620,1],["Primum UM-25",480,1]];
+document.getElementById("bars").innerHTML=BAR.map(function(r){
+  var w=Math.round(r[1]/2140*100);
+  return '<div class="f-b"><span>'+r[0]+'</span><div class="track"><i style="width:'+w+'%;background:'+(r[2]?"#00A4BD":"#1B2A6B")+'"></i></div><b>'+r[1].toLocaleString()+'</b></div>';
+}).join("");
+
+var M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+var S=[["#1B2A6B",[22,24,23,20,18,14,12,19,25,28,30,27]],["#00A4BD",[14,15,13,11,9,8,7,12,17,18,19,16]],["#38C6E8",[4,5,4,4,3,3,3,4,5,5,6,5]]];
+var svg='<line x1="44" y1="26" x2="1024" y2="26" stroke="#EDF0F4"/><line x1="44" y1="86" x2="1024" y2="86" stroke="#EDF0F4"/><line x1="44" y1="146" x2="1024" y2="146" stroke="#EDF0F4"/><line x1="44" y1="206" x2="1024" y2="206" stroke="#DDE3EC"/>';
+S.forEach(function(s,si){
+  var pts=s[1].map(function(v,i){return [44+i*89,206-v*5.6]});
+  var d="M"+pts[0][0]+" "+pts[0][1];
+  for(var i=0;i<pts.length-1;i++){var xc=(pts[i][0]+pts[i+1][0])/2;d+=" C"+xc+" "+pts[i][1]+" "+xc+" "+pts[i+1][1]+" "+pts[i+1][0]+" "+pts[i+1][1];}
+  svg+='<path d="'+d+'" fill="none" stroke="'+s[0]+'" stroke-width="2.4"/>';
+  pts.forEach(function(p,i){svg+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="3" fill="#fff" stroke="'+s[0]+'" stroke-width="2" data-t="'+M[i]+' · '+["PRPO","PO Paid","Frame"][si]+' ¥'+(p[1]?Math.round((206-p[1])*12)+'000':'')+'"/>'});
+  var last=pts[pts.length-1];svg+='<text x="'+(last[0]+8)+'" y="'+(last[1]+4)+'" font-size="10.5" font-weight="600" fill="'+s[0]+'">'+["PRPO","PO Paid","Frame"][si]+'</text>';
+});
+M.forEach(function(m,i){svg+='<text x="'+(44+i*89)+'" y="222" text-anchor="middle" font-size="10.5" fill="#6E7A8B">'+m+'</text>'});
+svg+='<text x="10" y="30" font-size="10" fill="#6E7A8B">1,763</text><text x="10" y="90" font-size="10" fill="#6E7A8B">1,000</text><text x="10" y="150" font-size="10" fill="#6E7A8B">500</text><text x="22" y="210" font-size="10" fill="#6E7A8B">0</text>';
+document.getElementById("line").innerHTML=svg;
+
+document.querySelectorAll("[data-t]").forEach(function(el){el.style.cursor="default";el.addEventListener("mousemove",function(e){var t=document.getElementById("tip");t.textContent=el.getAttribute("data-t");t.style.display="block";t.style.left=Math.min(window.innerWidth-320,e.clientX+12)+"px";t.style.top=(e.clientY+12)+"px"});el.addEventListener("mouseleave",function(){document.getElementById("tip").style.display="none"})});
+document.querySelectorAll(".f-chip[data-sc]").forEach(function(b){b.addEventListener("click",function(){if(this.dataset.sc==="fy")return;document.querySelectorAll(".f-chip[data-sc]").forEach(function(x){x.classList.remove("on")});this.classList.add("on")})});
+</script>
+</body>
+</html>

@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Procurement Data Dashboard</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='board/board.css') }}?v={{ v_css }}">
+<script>
+/* 腾讯地图 Key：由部署方通过 TMAP_KEY 环境变量注入，未配置时只显示数据与提示 */
+window.TMAP_KEY = {{ tmap_key|default('', true)|tojson }};
+/* 服务端给的最新财年：首屏 /data 与 /top 与 /options 并行发出，
+   带上它才能命中启动预热的缓存（不必等 /options 回来） */
+window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
+/* 刷新落在非 Overview 页时，首帧就别画 Overview（board.js 早切完成后移除 class） */
+(function () {
+  var h = (location.hash || '').replace(/^#\/?/, '');
+  if (h !== 'detail' && h !== 'supplier' && h !== 'category' && h !== 'framework') return;
+  var el = document.documentElement;
+  el.classList.add('boot-other');
+  setTimeout(function () { el.classList.remove('boot-other'); }, 3000);
+})();
+</script>
+</head>
+<body>
+
+<!-- 全局左侧控制轨：视图口径 + 页面独立切片器（财年多选 / 日期拖动条+手输）+ 六枚三段开关 -->
+<nav class="side-nav" id="pgTabs" aria-label="Dashboard controls">
+  <div class="side-sec-h">视图与口径</div>
+  <div class="side-hd-ctl" id="sideHdCtl">
+    <div class="seg" id="curSeg">
+      <button data-cur="RM">RM</button>
+      <button data-cur="RMB" class="on">RMB</button>
+    </div>
+    <button class="btn ghost sm" id="btnRebuild" title="重建看板底表 · 仅覆盖 dash_* 表，不改事实表（导入后或新机器首次运行）">重建底表</button>
+  </div>
+  <div class="side-sec-h side-sec-filter">切片器 · <span id="sidePgName">Overview</span></div>
+
+  <section class="fbar" id="sideFbar">
+    <!-- 全页通用：财年多选 + 日期范围切片器（各页状态独立） -->
+    <div class="side-slicer" id="sideDateSlicer">
+      <div class="ss-h" id="fyHead"><span>Fiscal Year <em id="fyHint">multi</em></span>
+        <button type="button" id="fyAllBtn" title="清除财年选择，显示全部财年">All</button></div>
+      <div class="fy-multi" id="fyMulti" role="group" aria-label="Fiscal years"></div>
+      <div class="ss-h"><span id="sideDateLabel">Date Range</span>
+        <button type="button" id="dateClearBtn" title="清除日期范围，回到财年口径">Clear</button></div>
+      <div class="dr-slider" id="drSlider">
+        <div class="dr-track"></div>
+        <div class="dr-fill" id="drFill"></div>
+        <input type="range" id="drMin" min="0" max="100" value="0" aria-label="Date range start">
+        <input type="range" id="drMax" min="0" max="100" value="100" aria-label="Date range end">
+      </div>
+      <div class="dr-inputs">
+        <input type="date" id="drFrom" class="dt-date-in" aria-label="From date">
+        <span class="dt-date-sep">~</span>
+        <input type="date" id="drTo" class="dt-date-in" aria-label="To date">
+      </div>
+      <!-- 隐藏镜像控件：沿用既有事件绑定与后端口径，由新切片器同步驱动 -->
+      <div class="side-shadow" hidden>
+        <label class="sel" hidden><select id="fySel"></select></label>
+        <label class="sel" hidden><select id="dtFy"></select></label>
+        <label class="sel" hidden><select id="supFy"></select></label>
+        <label class="sel" hidden><select id="catFy"></select></label>
+        <input type="date" id="dtFrom"><input type="date" id="dtTo">
+        <input type="date" id="supFrom"><input type="date" id="supTo">
+        <input type="date" id="catFrom"><input type="date" id="catTo">
+        <input type="date" id="fcFrom"><input type="date" id="fcTo">
+        <span id="dtFbarEmpty" hidden></span><span id="supFbarEmpty" hidden></span><span id="catFbarEmpty" hidden></span>
+      </div>
+    </div>
+
+    <!-- 各页面专属控制：按当前页显隐，节点与事件绑定完全保留 -->
+    <div class="side-pane" data-pane="overview">
+      <div class="fbar-top">
+        <div class="fbar-in" id="fbar"></div>
+        <div class="fbar-r">
+          <button class="spec-btn" data-spec="global" title="口径说明 · 看板整体计算逻辑">?</button>
+          <button class="btn ghost" id="btnReset" title="清除本页全部筛选条件">Reset Filters</button>
+          <button class="btn" id="btnExport" title="导出当前财年与筛选条件下的采购申请明细 CSV">Export View</button>
+        </div>
+      </div>
+      <div class="fbar-capsule" id="fbarCapsule"></div>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div class="side-pane" data-pane="detail" hidden>
+      <div class="tri-capsule" id="dtToggles"></div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="dtExport" title="导出当前 Company 视图 CSV">Export View</button>
+        <button class="btn ghost" id="dtReset" title="清除本页列筛选条件">Clear filters</button>
+      </div>
+      <div class="chips" id="dtChips"></div>
+    </div>
+
+    <div class="side-pane" data-pane="supplier" hidden>
+      <div class="tri-capsule" id="supToggles"></div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="supExport" title="导出当前 By Supplier 视图 CSV">Export View</button>
+        <button class="btn ghost" id="supReset" title="清除 By Supplier 列筛选条件">Clear filters</button>
+      </div>
+      <div class="chips" id="supChips"></div>
+    </div>
+
+    <div class="side-pane" data-pane="category" hidden>
+      <div class="tri-capsule" id="catToggles"></div>
+      <div class="fbar-r">
+        <button class="btn ghost" id="catExport" title="导出当前 By Category 视图 CSV">Export View</button>
+        <button class="btn ghost" id="catReset" title="清除 By Category 列筛选条件">Clear filters</button>
+      </div>
+      <div class="chips" id="catChips"></div>
+    </div>
+
+    <div class="side-pane" data-pane="framework" hidden>
+      <div class="fc-side-filters">
+        <input id="fcQ" class="mini-inp fc-hinp" type="search" placeholder="Search contract">
+        <input id="fcSup" class="mini-inp fc-hinp" type="search" placeholder="Search supplier">
+        <select id="fcType" class="mini-sel fc-hsel"><option value="">All types</option></select>
+        <select id="fcStatus" class="mini-sel fc-hsel">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="expiring">Expiring ≤ 90 days</option>
+          <option value="expired">Expired</option>
+        </select>
+      </div>
+      <div class="fbar-r">
+        <button class="btn ghost sm" id="fcReset">Reset</button>
+        <button class="btn ghost sm" id="fcExport">Export</button>
+      </div>
+    </div>
+
+    <div class="side-pane" data-pane="geo" hidden>
+      <div class="chips" id="geoChips"></div>
+    </div>
+  </section>
+</nav>
+
+<!-- 固定区：横贯整页的标题栏 / 页签连接带 / KPI -->
+<div class="sticky-head">
+
+<!-- 标题栏（横贯整页；参考示例图：左侧品牌区 + 右侧两段式文件夹页签） -->
+<header class="hd">
+  <div class="hd-l">
+    <img class="hd-logo" src="{{ url_for('static', filename='board/logo-sime.png') }}" alt="Sime">
+    <div class="hd-titles">
+      <h1>Procurement</h1>
+      <span class="hd-page" id="hdPage">Overview</span>
+    </div>
+  </div>
+  <div class="hd-r">
+    <div class="pg-tab-list" id="pgTabList" role="tablist" aria-label="Dashboard pages"></div>
+  </div>
+</header>
+<!-- 激活页签与当前页面内容之间的白色连接带 -->
+<div class="tab-strip" id="tabStrip" aria-hidden="true"></div>
+
+<!-- KPI -->
+<section class="kpis" id="kpis"></section>
+
+</div><!-- /.sticky-head -->
+
+<!-- 主区 -->
+<main class="grid" id="pgOverview">
+  <section class="card g6">
+    <div class="card-h">
+      <h2 id="mTitle">Monthly Spend by Region</h2>
+      <div class="card-tools">
+        <div class="seg-sw" id="mSw">
+          <button type="button" data-m="region" class="on">Region</button>
+          <button type="button" data-m="pair">Total vs Framework</button>
+        </div>
+        <button class="spec-btn" data-spec="monthly" title="口径说明 · 计算逻辑">?</button>
+        <span class="v-slot"><button type="button" class="v-ico v-back" data-clear="region" data-drill="up" hidden
+                aria-label="Drill up" title="上钻 · 返回上一级"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button></span>
+        <span class="v-tools"><button type="button" class="v-ico v-flt" data-flt="monthly"
+                aria-label="Filters affecting this visual" title="查看影响本图的筛选条件"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+        <button type="button" class="v-ico v-hl" data-hl="1"
+                aria-label="Highlight" title="交叉高亮 · 点击图元后淡化其余项"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button></span>
+      </div>
+    </div>
+    <div class="lg-row">
+      <span class="lg" id="mLegend"></span>
+    </div>
+    <div class="chart" id="chMonthly" data-empty="No monthly data"></div>
+  </section>
+
+  <section class="card g3">
+    <div class="card-h">
+      <h2>Spend by Expense Type</h2>
+      <div class="card-tools">
+        <button class="spec-btn" data-spec="donut" title="口径说明 · 计算逻辑">?</button>
+                <button type="button" class="v-ico v-back" data-clear="expense" data-drill="up" hidden aria-label="Drill up" title="上钻 · 返回上一级">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+        <button type="button" class="v-ico v-flt" data-flt="donut" aria-label="Filters affecting this visual" title="查看影响本图的筛选条件">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="交叉高亮 · 点击图元后淡化其余项">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
+      </div>
+    </div>
+    <div class="chart" id="chDonut" data-empty="No expense type data"></div>
+    <div class="legend-list" id="donutLegend"></div>
+  </section>
+
+  <section class="card g3">
+    <div class="card-h">
+      <h2 id="mDonutTitle">Spend by Method</h2>
+      <div class="card-tools">
+        <button class="spec-btn" data-spec="methodDonut" title="口径说明 · 计算逻辑">?</button>
+                <button type="button" class="v-ico v-back" data-clear="method" data-drill="up" hidden aria-label="Drill up" title="上钻 · 返回上一级">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+        <button type="button" class="v-ico v-down" data-drill="down" hidden aria-label="Go to next level" title="下钻 · 查看下一级">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 4v15"/><path d="m19 12-7 7-7-7"/></svg></button>
+        <button type="button" class="v-ico v-flt" data-flt="methodDonut" aria-label="Filters affecting this visual" title="查看影响本图的筛选条件">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="交叉高亮 · 点击图元后淡化其余项">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
+      </div>
+    </div>
+    <div class="chart" id="chMethodDonut" data-empty="No procurement method data"></div>
+    <div class="legend-list" id="methodDonutLegend"></div>
+  </section>
+
+  <section class="card g7">
+    <div class="card-h">
+      <h2 id="pTitle">Business Category Spend (Pareto)</h2>
+      <div class="card-tools">
+        <button class="spec-btn" data-spec="pareto" title="口径说明 · 计算逻辑">?</button>
+        <span class="hint">Bars = spend · line = cumulative %</span>
+                <button type="button" class="v-ico v-back" data-clear="category" data-drill="up" hidden aria-label="Drill up" title="上钻 · 返回上一级">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+        <button type="button" class="v-ico v-down" data-drill="down" hidden aria-label="Go to next level" title="下钻 · 查看下一级">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 4v15"/><path d="m19 12-7 7-7-7"/></svg></button>
+        <button type="button" class="v-ico v-flt" data-flt="pareto" aria-label="Filters affecting this visual" title="查看影响本图的筛选条件">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="交叉高亮 · 点击图元后淡化其余项">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
+      </div>
+    </div>
+    <div class="chart" id="chPareto" data-empty="No category data"></div>
+  </section>
+
+  <section class="card g5">
+    <div class="card-h">
+      <h2>Top 10 Suppliers</h2>
+      <div class="card-tools">
+        <button class="spec-btn" data-spec="top" title="口径说明 · 计算逻辑">?</button>
+        <button type="button" class="v-ico v-flt" data-flt="top" aria-label="Filters affecting this visual" title="查看影响本图的筛选条件">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+      </div>
+    </div>
+    <div class="chart" id="chTop" data-empty="No supplier data"></div>
+  </section>
+
+  <section class="card g6" id="catCard">
+    <div class="card-h">
+      <h2>Category Details <span class="card-note">· dept → business category 1 · click a row to cross-filter</span></h2>
+      <div class="card-tools">
+        <input id="catQ" class="mini-inp" type="search" placeholder="Search dept or category 1" title="Filter by department or business category 1">
+        <button class="spec-btn" data-spec="catdetail" title="口径说明 · 计算逻辑">?</button>
+        <button type="button" class="v-ico v-back" data-clear="cat1" data-drill="up" hidden aria-label="Drill up" title="上钻 · 返回上一级">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+        <button type="button" class="v-ico v-exp" data-drill="expand" hidden aria-label="Expand all down one level" title="展开下一级 · 展开所有部门">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M8 3v12m0 0-3.2-3.2M8 15l3.2-3.2"/><path d="M16 6v12m0 0-3.2-3.2M16 18l3.2-3.2"/></svg></button>
+        <button type="button" class="v-ico v-flt" data-flt="catdetail" aria-label="Filters affecting this visual" title="查看影响本图的筛选条件">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+        <button type="button" class="v-ico v-hl" data-hl="1" aria-label="Highlight" title="交叉高亮 · 点击图元后淡化其余项">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg></button>
+      </div>
+    </div>
+    <div class="xbar" id="catXbar">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3 3.2"/>
+      </svg>
+      <button type="button" class="xbtn" data-xall="1"
+              title="展开所有部门">Expand all</button>
+      <i class="xsep"></i>
+      <button type="button" class="xbtn" data-xall="0"
+              title="收起所有部门">Collapse all</button>
+    </div>
+    <div class="cd-wrap" id="chCat"></div>
+  </section>
+
+  <section class="card g6" id="heatCard">
+    <div class="card-h">
+      <h2>Top <span id="heatNTitle">10</span> Suppliers × Business Sub-category</h2>
+      <div class="card-tools">
+        <label class="heat-nsel" title="Number of suppliers (rows) in the heatmap">
+          <span>Top</span>
+          <select id="heatN" class="mini-sel" aria-label="Number of suppliers shown">
+            <option value="5">5</option>
+            <option value="10" selected>10</option>
+            <option value="15">15</option>
+            <option value="20">20</option>
+          </select>
+        </label>
+        <button class="spec-btn" data-spec="heat" title="口径说明 · 计算逻辑">?</button>
+        <span class="hint">Cell shading = spend</span>
+        <button type="button" class="v-ico v-flt" data-flt="heat" aria-label="Filters affecting this visual" title="查看影响本图的筛选条件">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+      </div>
+    </div>
+    <div class="chart heat-wrap" id="chHeat" data-empty="No cross data"></div>
+  </section>
+
+</main>
+
+<!-- 第二页：Company 大表格（每列可搜索 / 筛选 / 排序；筛选控制集中在侧边栏） -->
+<main class="page" id="pgDetail" hidden>
+  <section class="card dt-card">
+    <div class="card-h">
+      <h2>Company</h2>
+      <div class="card-tools">
+        <span class="dt-meta" id="dtMeta"></span>
+      </div>
+    </div>
+    <!-- 表头工具条：一层可展开的父级（Region→Company→Category）统一全开 / 全收 -->
+    <div class="xbar" id="dtXbar">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3-3.2"/>
+      </svg>
+      <button type="button" class="xbtn" data-xall="1"
+              title="展开到业务类别层 · 明细行按需展开，避免一次铺开数千行">Expand all</button>
+      <i class="xsep"></i>
+      <button type="button" class="xbtn" data-xall="0"
+              title="全部收起到区域层">Collapse all</button>
+    </div>
+    <div class="dt-wrap">
+      <table class="dt-tbl" id="dtTbl"><thead></thead><tbody></tbody><tfoot></tfoot></table>
+      <div class="dt-pop" id="dtPop" hidden></div>
+    </div>
+  </section>
+</main>
+
+<!-- By Supplier 页：结构与 Detail 页一致（展开工具条 + 表格滚动区；筛选集中在侧边栏） -->
+<main class="page" id="pgSupplier" hidden>
+  <section class="card dt-card sup-card" id="supCard">
+    <div class="card-h">
+      <h2>By Supplier</h2>
+      <div class="card-tools">
+        <span class="dt-meta" id="supMeta"></span>
+        <span class="hint">Suppliers sorted by PRPO Amount (desc)</span>
+      </div>
+    </div>
+    <div class="xbar" id="supXbar">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3-3.2"/>
+      </svg>
+      <button type="button" class="xbtn" data-xall="1"
+              title="展开所有供应商分组">Expand all</button>
+      <i class="xsep"></i>
+      <button type="button" class="xbtn" data-xall="0"
+              title="收起所有供应商分组">Collapse all</button>
+    </div>
+    <div class="sup-wrap">
+      <table class="sup-tbl" id="supTbl">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+      <div class="sup-more" id="supMore" hidden></div>
+      <div class="dt-pop" id="supPop" hidden></div>
+    </div>
+  </section>
+</main>
+
+<!-- Category 页：与 Suppliers 页同结构，筛选集中在侧边栏 -->
+<main class="page" id="pgCategory" hidden>
+  <section class="card dt-card sup-card" id="byCatCard">
+    <div class="card-h">
+      <h2>By Category</h2>
+      <div class="card-tools">
+        <span class="dt-meta" id="catMeta"></span>
+        <span class="hint">Categories sorted by PRPO Amount (desc)</span>
+      </div>
+    </div>
+    <div class="xbar" id="byCatXbar">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 4v16M8 4 5 7.2M8 4l3 3.2"/><path d="M16 20V4M16 20l-3-3.2M16 20l3 3.2"/>
+      </svg>
+      <button type="button" class="xbtn" data-xall="1"
+              title="展开所有业务类别">Expand all</button>
+      <i class="xsep"></i>
+      <button type="button" class="xbtn" data-xall="0"
+              title="收起所有业务类别">Collapse all</button>
+    </div>
+    <div class="sup-wrap">
+      <table class="sup-tbl" id="catTbl">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+      <div class="sup-more" id="catMore" hidden></div>
+      <div class="dt-pop" id="catPop" hidden></div>
+    </div>
+  </section>
+</main>
+
+<!-- Framework 页（协议卡独立在这里，Overview 不再显示） -->
+<main class="page" id="pgFramework" hidden>
+  <section class="card" id="fcCard">
+    <div class="card-h">
+      <h2>Framework Agreements <span class="card-note">· Separate source · 190 agreements · PA counts framework-contract POs only</span></h2>
+      <div class="card-tools">
+        <button class="spec-btn" data-spec="contracts" title="口径说明 · 计算逻辑">?</button>
+        <button type="button" class="v-ico v-flt" data-flt="contracts" aria-label="Filters affecting this visual" title="查看影响本图的筛选条件">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M3 5h18l-7.2 8.4V20l-3.6-2v-4.6z"/></svg></button>
+      </div>
+    </div>
+    <!-- 空隐藏池：保留供列头浮层回收控件节点（控件本体已移入侧边栏） -->
+    <span class="fc-hdr-pool" id="fcHdrPool" hidden></span>
+    <div class="fc-summary" id="fcSummary"></div>
+    <div class="tbl-wrap">
+      <table class="tbl fc-tbl" id="fcTbl">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="pager" id="fcPager"></div>
+  </section>
+</main>
+
+<!-- 第四页：地图气泡 + Zebra BI 式 Category 同比 -->
+<main class="page" id="pgGeo" hidden>
+  <section class="card geo-card">
+    <div class="card-h">
+      <h2>Spend Map <span class="card-note" id="geoSub">· company city · YoY</span></h2>
+      <div class="card-tools">
+        <label class="geo-metric"><span>Fiscal Year</span>
+          <select id="geoFy" class="mini-sel" aria-label="Geo fiscal year"></select>
+        </label>
+        <label class="geo-metric"><span>Metric</span>
+          <select id="geoMetric" class="mini-sel">
+            <option value="prpo">PRPO Spend</option>
+            <option value="paid">PO Paid</option>
+            <option value="micro">Micro Purchase</option>
+            <option value="inadequate">SS - Inadequate Competition</option>
+          </select>
+        </label>
+        <button type="button" class="spec-btn" data-spec="geo" title="口径说明 · 计算逻辑">?</button>
+      </div>
+    </div>
+    <div class="geo-body">
+      <div class="geo-comp-pane">
+        <div class="geo-comp-h"><span id="geoCompTitle">Company Search</span><span id="geoCompCount"></span></div>
+        <input id="geoSearch" class="mini-inp" type="search" placeholder="Search company">
+        <div class="geo-comp-list" id="geoCompList"></div>
+      </div>
+      <div class="geo-map-pane">
+        <div id="geoMap"></div>
+        <div class="geo-map-msg" id="geoMapMsg" hidden></div>
+        <div class="geo-legend" id="geoLegend"></div>
+      </div>
+      <div class="geo-yoy">
+        <div class="geo-yoy-h"><h3>Business Category Amount YoY Variance</h3><span id="geoYoyNote"></span></div>
+        <div class="geo-tbl-wrap">
+          <table class="geo-tbl" id="geoTbl"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 明细抽屉 -->
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-h">
+    <div>
+      <h3 id="drawerTitle">Details</h3>
+      <p id="drawerSub"></p>
+    </div>
+    <button class="icon" id="drawerClose" title="Close">×</button>
+  </div>
+  <div class="drawer-b">
+    <div class="drawer-tools">
+      <input id="drawerQ" class="mini-inp" type="search" placeholder="Search company…">
+      <select id="drawerSize" class="mini-sel">
+        <option value="50">50 companies</option>
+        <option value="100">100 companies</option>
+        <option value="200">200 companies</option>
+      </select>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl" id="drawerTbl"><thead></thead><tbody></tbody></table>
+    </div>
+    <div class="pager" id="drawerPager"></div>
+  </div>
+</aside>
+<div class="mask" id="mask"></div>
+
+<div class="tip" id="tip"></div>
+<div class="toast" id="toast"></div>
+<!-- 财年切换顶部提示：慢刷新期间常驻，数据落地后短暂显示再淡出 -->
+<div class="fy-banner" id="fyBanner" role="status" aria-live="polite"></div>
+
+<!-- 取值计算逻辑说明 -->
+<div class="spec-pop" id="specPop" aria-hidden="true">
+  <div class="sp-head">
+    <div>
+      <h4 id="spTitle">计算逻辑</h4>
+      <p id="spSource"></p>
+    </div>
+    <button class="icon" id="spClose" title="Close">×</button>
+  </div>
+  <div class="sp-body">
+    <div class="sp-sec">
+      <div class="sp-sec-t">这个数是怎么来的</div>
+      <ul class="sp-notes" id="spNotes"></ul>
+    </div>
+    <div class="sp-sec">
+      <div class="sp-sec-t">用了哪些数据库字段</div>
+      <div class="sp-fields" id="spFields"></div>
+    </div>
+    <div class="sp-sec">
+      <div class="sp-sec-t">当前生效的条件</div>
+      <div class="sp-kv" id="spParams"></div>
+      <div class="sp-hint" id="spHint"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 视觉对象筛选浮层（PBI 头部漏斗）：列出影响这张图的切片器 / 全局筛选 / 本图局部筛选 -->
+<div class="vt-pop" id="vtPop" hidden></div>
+
+<!-- 单元格悬停浮窗：Detail 表格里被截断的内容（说明、供应商全称）给全文 -->
+<div class="dt-tip" id="dtTip" hidden></div>
+
+<script>window.__BOARD__ = { css: {{ v_css|tojson }}, js: {{ v_js|tojson }} };</script>
+<script src="{{ url_for('static', filename='board/board.js') }}?v={{ v_js }}"></script>
+</body>
+</html>

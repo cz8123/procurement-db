@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方案 G · Regional Sales 支出归因</title>
+<style>
+:root{
+  --navy:#1B3A6B; --blue:#0078D4; --blue-2:#5CB3F0; --blue-soft:#DCEBFA;
+  --canvas:#F3F4F6; --card:#FFFFFF; --line:#DDE3EC; --line-2:#EDF0F4;
+  --ink:#1A293B; --ink-2:#3D4A5C; --muted:#6E7A8C;
+  --ok:#27A15C; --warn:#E3A008; --bad:#D13438; --radius:6px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font:13px/1.45 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+.g-top{background:var(--navy);color:#fff;min-height:74px;display:flex;align-items:stretch;gap:22px;padding:0 22px}
+.g-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;white-space:nowrap}
+.g-mark{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#42A5F5,#0078D4);display:grid;place-items:center;font-size:10px;font-weight:800;letter-spacing:.2px}
+.g-sec{display:flex;flex-direction:column;justify-content:center;border-left:1px solid rgba(255,255,255,.18);padding-left:18px}
+.g-sec b{font-size:12px;letter-spacing:.6px;font-weight:650}
+.g-sec span{font-size:11px;opacity:.8}
+.g-tabs{margin-left:auto;display:flex;align-items:flex-end;gap:3px}
+.g-tab{background:#E7EBF0;color:var(--ink-2);border:0;border-radius:7px 7px 0 0;padding:9px 16px 8px;font-size:12px;min-width:106px;text-align:center;position:relative;top:6px}
+.g-tab.on{background:#fff;color:var(--navy);font-weight:650;padding-top:11px}
+.g-tab.on::after{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--blue)}
+.g-sub{font-size:10.5px;color:var(--muted);text-align:center;margin-top:6px;height:18px}
+.g-wrap{padding:12px 20px 22px;display:flex;flex-direction:column;gap:12px}
+.g-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.g-kpi{background:var(--card);border:1px solid var(--line);border-top:2px solid var(--blue);border-radius:var(--radius);padding:12px 15px;display:flex;justify-content:space-between;align-items:center}
+.g-kpi-lbl{font-size:11.5px;color:var(--muted)}
+.g-kpi-val{font-size:24px;font-weight:650;letter-spacing:-.3px;font-variant-numeric:tabular-nums;color:var(--ink)}
+.g-main{display:grid;grid-template-columns:minmax(0,1fr) 306px;gap:12px;align-items:stretch}
+.g-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;min-width:0}
+.g-ct{font-size:12.5px;font-weight:650}
+.g-cs{font-size:11px;color:var(--muted);margin-top:1px}
+.g-headrow{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px}
+.g-tree{display:flex;flex-direction:column;gap:8px}
+.g-node{display:grid;grid-template-columns:150px minmax(0,1fr) 104px 46px;gap:10px;align-items:center;border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px;cursor:pointer;background:#fff;transition:border-color .15s,background .15s}
+.g-node:hover{border-color:var(--blue-2)}
+.g-node.on{border-color:var(--blue);background:#F3F9FF}
+.g-node-lbl{font-size:11.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-node.on .g-node-lbl{font-weight:650;color:var(--navy)}
+.g-track{height:18px;background:var(--line-2);border-radius:2px;overflow:hidden}
+.g-track i{display:block;height:100%;background:var(--blue);border-radius:2px}
+.g-node:nth-child(1) .g-track i{background:var(--navy)}
+.g-node:nth-child(2) .g-track i{background:#1F5FA8}
+.g-node:nth-child(3) .g-track i{background:var(--blue)}
+.g-node:nth-child(4) .g-track i{background:#3B9BE0}
+.g-node:nth-child(5) .g-track i{background:#6BB8EC}
+.g-node-val{text-align:right;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.g-node-pct{text-align:right;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.g-children{margin-top:12px;border-top:1px solid var(--line-2);padding-top:10px}
+.g-children-t{font-size:11px;color:var(--muted);margin-bottom:8px}
+.g-chips{display:flex;gap:6px;flex-wrap:wrap}
+.g-chips button{border:1px solid var(--line);background:#FAFBFD;border-radius:4px;padding:5px 10px;font-size:11px;color:var(--ink-2)}
+.g-chips button:hover{border-color:var(--blue)}
+.g-what{background:#F8FAFC;border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin-top:12px}
+.g-what-lbl{font-size:11.5px;color:var(--ink-2);margin-bottom:9px}
+.g-slider{display:flex;align-items:center;gap:10px}
+.g-slider input{flex:1;accent-color:var(--blue)}
+.g-slider b{font-variant-numeric:tabular-nums;color:var(--blue);min-width:38px;text-align:right}
+.g-what-out{display:flex;justify-content:space-between;margin-top:9px;padding-top:8px;border-top:1px solid var(--line);font-size:11.5px}
+.g-what-out b{font-size:14px;font-variant-numeric:tabular-nums}
+.g-bottom{display:grid;grid-template-columns:1.15fr 1fr .85fr;gap:12px}
+.g-tbl{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
+.g-tbl th{border-bottom:1px solid var(--line);color:var(--muted);font-weight:600;padding:6px 4px;text-align:left;white-space:nowrap}
+.g-tbl th:not(:first-child),.g-tbl td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.g-tbl td{border-bottom:1px solid var(--line-2);padding:6px 4px;color:var(--ink-2);white-space:nowrap}
+.g-tbl .bar{display:inline-block;height:9px;background:var(--blue-2);border-radius:1px;vertical-align:middle;margin-right:5px}
+.g-tbl tr.sum td{background:#EEF3F9;font-weight:700;color:var(--navy)}
+.g-mix{display:flex;flex-direction:column;gap:8px}
+.g-mix-row{display:grid;grid-template-columns:110px 1fr 48px;gap:8px;align-items:center;font-size:11px}
+.g-mix-row span{color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-mix-row .track{height:11px;background:var(--line-2);border-radius:2px;overflow:hidden}
+.g-mix-row .track i{display:block;height:100%;border-radius:2px}
+.g-mix-row b{text-align:right;font-variant-numeric:tabular-nums}
+.g-status{display:flex;flex-direction:column;gap:8px}
+.g-st{display:grid;grid-template-columns:14px 1fr auto;gap:8px;align-items:center;font-size:11.5px;padding:5px 7px;border-radius:4px;background:#FAFBFD}
+.g-dot{width:9px;height:9px;border-radius:50%}
+.g-st b{font-variant-numeric:tabular-nums;color:var(--ink)}
+.g-foot{font-size:11px;color:var(--muted);padding:0 22px 18px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:1180px){.g-main{grid-template-columns:1fr}.g-bottom{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.g-top{flex-wrap:wrap;padding-top:10px;gap:8px}.g-tabs{margin-left:0;overflow:auto;width:100%}.g-kpis{grid-template-columns:1fr 1fr}.g-bottom{grid-template-columns:1fr}.g-node{grid-template-columns:120px 1fr 90px 40px}}
+</style>
+</head>
+<body>
+<header class="g-top">
+  <div class="g-brand"><span class="g-mark">SIME</span><span>Procurement</span></div>
+  <div class="g-sec"><b>SPEND</b><span>Overview</span></div>
+  <nav class="g-tabs" id="tabs">
+    <button class="g-tab on">Overview</button>
+    <button class="g-tab">By Supplier</button>
+    <button class="g-tab">Category</button>
+    <button class="g-tab">Framework</button>
+    <button class="g-tab">Company</button>
+  </nav>
+</header>
+<div class="g-sub" id="subTab">Overview · 支出归因</div>
+
+<div class="g-wrap">
+  <section class="g-kpis">
+    <div class="g-kpi"><span class="g-kpi-lbl">PRPO Amount</span><span class="g-kpi-val">¥26M</span></div>
+    <div class="g-kpi"><span class="g-kpi-lbl">PO Paid</span><span class="g-kpi-val">¥20M</span></div>
+    <div class="g-kpi"><span class="g-kpi-lbl">Suppliers</span><span class="g-kpi-val">1,041</span></div>
+    <div class="g-kpi"><span class="g-kpi-lbl">Stores</span><span class="g-kpi-val">52</span></div>
+  </section>
+
+  <section class="g-main">
+    <div class="g-card">
+      <div class="g-headrow"><div><div class="g-ct">Decomposition tree</div><div class="g-cs">PRPO Amount → Region → City → Business Category → Supplier · 节点宽度按金额占比</div></div><button class="g-chips" style="border:1px solid var(--line);background:#FAFBFD;border-radius:4px;padding:5px 10px;font-size:11px">+ Add level</button></div>
+      <div class="g-tree" id="tree"></div>
+      <div class="g-children">
+        <div class="g-children-t" id="childTitle">同级可切换分支</div>
+        <div class="g-chips" id="children"></div>
+      </div>
+      <div class="g-what">
+        <div class="g-what-lbl">What-if the qualified variance is adjusted by:</div>
+        <div class="g-slider"><input type="range" id="wi" min="-20" max="20" value="0"><b id="wiv">0 %</b></div>
+        <div class="g-what-out"><span>Adjusted PRPO Amount</span><b id="wio">¥206.2M</b></div>
+      </div>
+    </div>
+    <div class="g-card">
+      <div class="g-headrow"><div><div class="g-ct">Driver summary</div><div class="g-cs">当前选中路径</div></div></div>
+      <div id="pathBox"></div>
+      <div style="border-top:1px solid var(--line-2);margin-top:12px;padding-top:10px">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:7px">口径开关 · 已生效</div>
+        <div class="g-chips"><button>Internal · Exclude</button><button>Principal · Exclude</button><button>Closed · Exclude</button><button>PA Appointed · Exclude</button><button>Vehicle · Exclude</button><button>PA Marketing · Exclude</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="g-bottom">
+    <div class="g-card">
+      <div class="g-headrow"><div><div class="g-ct">Forecast by Territory</div><div class="g-cs">数据条 + 条件格式</div></div></div>
+      <table class="g-tbl">
+        <thead><tr><th>Territory</th><th>PRPO Amount</th><th>PO Paid</th><th>Forecast %</th></tr></thead>
+        <tbody>
+          <tr><td>South</td><td><i class="bar" style="width:62px"></i>¥92.4M</td><td>¥38.1M</td><td style="color:var(--ok);font-weight:650">112%</td></tr>
+          <tr><td>East</td><td><i class="bar" style="width:46px"></i>¥64.8M</td><td>¥25.6M</td><td style="color:var(--ok);font-weight:650">108%</td></tr>
+          <tr><td>North</td><td><i class="bar" style="width:28px"></i>¥31.2M</td><td>¥12.4M</td><td style="color:var(--warn);font-weight:650">96%</td></tr>
+          <tr><td>West</td><td><i class="bar" style="width:16px"></i>¥17.8M</td><td>¥8.5M</td><td style="color:var(--bad);font-weight:650">82%</td></tr>
+          <tr class="sum"><td>Total</td><td>¥206.2M</td><td>¥84.6M</td><td>100%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="g-card">
+      <div class="g-headrow"><div><div class="g-ct">Supplier Mix</div><div class="g-cs">Top 5 by PRPO Amount</div></div></div>
+      <div class="g-mix" id="mix"></div>
+    </div>
+    <div class="g-card">
+      <div class="g-headrow"><div><div class="g-ct">Category Status</div><div class="g-cs">圆形状态色标记执行偏差</div></div></div>
+      <div class="g-status">
+        <div class="g-st"><i class="g-dot" style="background:var(--ok)"></i><span>销售 · 整车采购</span><b>¥123.3M</b></div>
+        <div class="g-st"><i class="g-dot" style="background:var(--ok)"></i><span>售后 · 维修保养</span><b>¥47.2M</b></div>
+        <div class="g-st"><i class="g-dot" style="background:var(--warn)"></i><span>行政 · 车辆加油</span><b>¥23.3M</b></div>
+        <div class="g-st"><i class="g-dot" style="background:var(--bad)"></i><span>市场 · 市场活动</span><b>¥12.4M</b></div>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="g-foot"><span>示意数据 · 分解树对应生产看板 Detail 四级下钻（区域 / 城市 / 公司 / 业务类别 / 业务子类别 / 供应商）</span><span>SIME Procurement · Regional Sales Pattern</span></div>
+
+<script>
+var NODES=[
+  ["Total PRPO Amount",100,"¥206.2M"],
+  ["South",44.8,"¥92.4M"],
+  ["Shenzhen",23.6,"¥48.6M"],
+  ["销售 · 整车采购",15.1,"¥31.2M"],
+  ["深圳宝创",13.8,"¥28.4M"]
+];
+var SIB=["East ¥64.8M","North ¥31.2M","West ¥17.8M","Shenzhen ¥48.6M","Guangzhou ¥26.1M","售后 · 维修保养 ¥9.4M","上海锦天 ¥4.2M"];
+function renderTree(){
+  document.getElementById("tree").innerHTML=NODES.map(function(n,i){
+    return '<div class="g-node'+(i===4?' on':'')+'" data-i="'+i+'"><span class="g-node-lbl">'+n[0]+'</span><div class="g-track"><i style="width:'+n[1]+'%"></i></div><span class="g-node-val">'+n[2]+'</span><span class="g-node-pct">'+n[1].toFixed(1)+'%</span></div>';
+  }).join("");
+  document.getElementById("children").innerHTML=SIB.map(function(s){return '<button>'+s+'</button>'}).join("");
+  document.getElementById("pathBox").innerHTML=NODES.map(function(n,i){return '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line-2);font-size:11.5px"><span style="color:var(--muted)">'+n[0]+'</span><b style="font-variant-numeric:tabular-nums">'+n[2]+'</b></div>'}).join("");
+}
+renderTree();
+document.getElementById("tree").addEventListener("click",function(e){var n=e.target.closest(".g-node");if(!n)return;this.querySelectorAll(".g-node").forEach(function(x){x.classList.remove("on")});n.classList.add("on")});
+document.getElementById("tabs").addEventListener("click",function(e){var b=e.target.closest(".g-tab");if(!b)return;this.querySelectorAll(".g-tab").forEach(function(x){x.classList.remove("on")});b.classList.add("on");document.getElementById("subTab").textContent=b.textContent+" · 支出归因"});
+document.getElementById("wi").addEventListener("input",function(){var v=+this.value;document.getElementById("wiv").textContent=(v>0?"+":"")+v+" %";document.getElementById("wio").textContent="¥"+(206.2*(1+v/100)).toFixed(1)+"M"});
+var MIX=[["深圳宝创",28.4,"#1B3A6B"],["上海锦天",21.6,"#0078D4"],["中石化",16.2,"#3B9BE0"],["区域广告",12.4,"#6BB8EC"],["其他供应商",127.6,"#B7D9F2"]];
+document.getElementById("mix").innerHTML=MIX.map(function(r){return '<div class="g-mix-row"><span>'+r[0]+'</span><div class="track"><i style="width:'+Math.round(r[1]/28.4*100)+'%;background:'+r[2]+'"></i></div><b>¥'+r[1]+'M</b></div>'}).join("");
+</script>
+</body>
+</html>

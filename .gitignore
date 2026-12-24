@@ -20,6 +20,7 @@ venv/
 # fc_model 激活指针是本地状态，换机不应继承；工件 artifacts/ 需入库以保证版本可复现
 fc_model/ACTIVE
 exports/
+logs/
 _archive/
 .shot/
 .msg_attach/

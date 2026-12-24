@@ -23,8 +23,8 @@ SHORTCUTS = [
         "desc": "采购分析看板（PRPO 数据，Power BI 首页复刻版）",
         "icon": CHROME + ",0",
     },
-    # 注意：管理台（start-dbadmin.bat）在桌面已有「采购数据库管理」快捷方式，
-    # 这里不再重复创建，避免桌面出现两个指向同一脚本的入口。
+    # 停止服务不放桌面：管理页面右上角已有「终止服务」按钮。
+    # 管理台（start-dbadmin.bat）在桌面已有「采购数据库管理」快捷方式，也不重复创建。
 ]
 
 
@@ -68,9 +68,23 @@ def main() -> int:
         lnk.WorkingDirectory = PROJ
         lnk.Description = s["desc"]
         lnk.IconLocation = s["icon"]
-        lnk.WindowStyle = 1          # 1=正常窗口，能看到服务控制台
+        # 7=最小化：启动脚本本身一闪即退，最小化可进一步减少窗口干扰
+        lnk.WindowStyle = 7
         lnk.Save()
         print("创建:", path, "->", target)
+
+    if not remove:
+        # 桌面上已有的「采购数据库管理」指向 start-dbadmin.bat，
+        # 这里只把它也设成最小化窗口，保留原有图标和描述，不重复创建。
+        for name in ("采购数据库管理",):
+            p = os.path.join(desk, name + ".lnk")
+            if not os.path.isfile(p):
+                continue
+            lnk = shell.CreateShortCut(p)
+            if os.path.basename(lnk.TargetPath).lower().startswith("start-"):
+                lnk.WindowStyle = 7
+                lnk.Save()
+                print("样式更新:", p)
 
     return 0
 

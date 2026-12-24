@@ -471,3 +471,10 @@
 - **前端** `board.js`：DT_COLS 16 列，列宽按 1600px 实测重排（合计100%）；组行 gmeta colspan 区域 11→13、城市 10→12、公司 9→11。表头箭头改为**仅排序列渲染 `<i class="dt-arrow">`**，腾出 8px 给 16 列表头；实测 16 个表头 0 截断。`Expand all` 仍只展开到公司层，不变。
 - **离线** `snapshot.js`：DETAIL_KEYS / field / 行输出加 category/sub（`board_export.py` 的 ROW_COLS/ROW_SQL 早就有，无需改）；临时导出 13.06MB（未覆盖 `exports/` 正式文件）。
 - **测试**：`detail_table_check` 56/0（16 列、Category/Sub 有值且可筛选、列序号、合计脚注 14/15、说明 idx 12、金额表头 15）；`snapshot_check` 77/0（临时快照）；`page_tabs_check` 28/0、`ui_focus_check` 41/0、`colfilter_check` 34/0 均通过。未提交/推送。
+
+## 73 全站品牌视觉重设计「Executive Ledger」（12-22，网页设计师 Expert）
+- **新令牌**（`board.css` 末尾统一覆盖层，集中可回退）：`--bg:#EEF1F5`（冷灰画布）、`--card-a:#FFFFFF`（实白卡，去半透明）、`--title/--navy/--hdr-bg:#0E385E`、`--ink:#10243A`、`--accent:#FF6B12`（只用于侧栏当前页竖条 + Export View 主 CTA）、`--r:6px`、1px 结构线 + 极浅阴影。侧栏 `#0B2C4B` 与顶栏 `#0E385E` 连成 L 形品牌块；顶栏重建底表降级为低对比描边运维按钮（DOM 位置不动）；Export 仍是 Reset 正下方、改橙色实心唯一主 CTA。
+- **表头**：`.tbl/.dt-tbl/.sup-tbl/.cd-tbl/#fcTbl/#chCat` 全部深海军蓝 `#0E385E` + 白字；漏斗图标走 `currentColor` 白、`.on` 改橙；排序箭头白。`ui_focus_check` 的「深字对比度 ≥4.5」对白字同样成立，无需改断言。图表色在 `board.js` 同步替换：`#1E2F4B→#0E385E`、`#3B5E96→#2C5F8F`、`#8FB3D9→#8FAFC9`、`#E66C37→#FF6B12`、`#E8F1FE→#E7F0F8`；柱内白字 `fill="#fff"` 保持不变（`board_check` 钉住）。
+- **使用逻辑/提示**：三段式大胶囊加左端 3px 品牌竖条，六组 title 补「命中字段 + Only 仅含/Exclude 不含（默认）/Include 包含」；卡片图标 tooltip 全改中文动作导向（上钻/下钻/展开下一级/交叉高亮与交叉筛选），修掉环形图与表格误用「click a bar」；表头排序/漏斗、框架协议列头漏斗、KPI/切片器 `?` 全改中文。静态模板与 JS 生成两侧同步。
+- **布局**：`#pgDetail > .dt-card` 由 `flex:0 0 auto; max-height:calc(100vh-146px)` 改为铺满视口（与另两页一致），`.dt-wrap` 加 31px 账本横格底纹，默认全折叠时下方不再是死白。
+- **测试同步**：`page_tabs_check` 选中页签色 `rgb(30,47,75)→rgb(14,56,94)`；`visual_tools_check` 两条 tooltip 正则改中文（收起/筛选）。回归：board 372/0、detail 94/0、category 14/0、page_tabs 31/0、ui_focus 41/0、visual 32/0、fy_banner 22/0、grid_sum 14/0、colfilter 43/0、dash_rebuild_ui 8/0；1280/1440/1600 无溢出、顶栏恒 68px、0 JS 报错。未提交 git、离线单文件未重导。备份 `/tmp/board.css.bak_design` 等。
