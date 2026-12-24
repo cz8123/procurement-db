@@ -6,6 +6,7 @@ SQLite `procurement.db`（~208MB，不入库），Power BI 经 64 位 SQLite ODB
 - **对话分工（2026-12-23 用户明确）**：本对话只做**大模型打标 + 数据库相关后端操作**（含 FC 逐单复核、规则/合法值、导入、SQL/视图/聚合、后端脚本与数据核对）；**前端设计与交互**（页面样式、布局、组件、交互、看板前端表现）在另一个对话做，本对话不动前端文件。
 - **目录整理与交接文档（2026-12-24 已完成）**：根目录只留 33 个必要运行时文件（`.gitignore`、22 py、4 bat、1 sh、`procurement.db`、`dim_fc_category.csv`、`supplier_en_overrides.json`、`procurement.ico`、`procurement_icon.png`）；10 个 md→`docs/`、46 个复核/备份 CSV→`docs/复核清单/`、7 个 `*_result.txt`→`logs/`（同步改 `tests/*_check.js` 的 OUT）、2 张截图+`建设数据库与看板.miora`→`_archive/`、2 个保留回滚点→`backups/`。全面交接文档 `docs/项目开发文档.md`，**以后遇重大变更必须同步更新该文档**。先前 355 个打标备份已按用户确认删除，日志 `backups/tagging_backup_cleanup_20261223.csv`。
 - 仅用户明确说「提交/推送」才 commit/push；不每次改动重导离线单文件。
+- **数据库跨端同步（2026-12-24 用户要求）**：`procurement.db` 不入库，每次库变化并推送前必须 `python db_sync.py mark "变化摘要"` 更新 `docs/数据库同步记录.md` 的 SHA256 基线+历史再 commit+push；另一边 `git pull` 后跑 `python db_sync.py check` 自动提示是否要成对更新 `procurement.db`+`dim_fc_category.csv`。`.workbuddy/memory/` 40 个文件已入库并推送，另一边可追溯历史。
 - Python `C:/Users/CONG ZHU/.workbuddy/binaries/python/envs/procurement/Scripts/python.exe app.py`，默认 127.0.0.1:5000（共享 `HOST=0.0.0.0 DBADMIN_TOKEN=口令`）；改前后端须重启：先 `stop-service.bat` 或管理页「终止服务」(`POST /api/shutdown`) 再启动。桌面入口 pythonw 后台启动。
 - 核心：`app.py`·`db_manager.py`·`transform.py`·`aggmap.py`·`clean.py`·`dash_build.py`·`board_api.py`·`board_export.py`·`maint_engine.py`·`templates/{index,board}.html`。
 
