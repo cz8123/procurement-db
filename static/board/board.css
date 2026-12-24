@@ -2600,7 +2600,7 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 #fyDropBtn[aria-expanded="true"]{ border-color:#0F6CBD; background:#F0F6FC; color:#0F6CBD; }
 #fyDropBtn::after{ content:'▾'; font-size:10px; color:#5B7087; }
 #fyMulti{
-  position:absolute; left:9px; right:9px; top:52px; z-index:40;
+  position:absolute; left:10px; right:10px; top:73px; z-index:40;
   background:#FFFFFF; border:1px solid #C9D2DC; border-radius:4px;
   box-shadow:0 8px 22px rgba(14,56,94,.16);
   padding:5px; max-height:190px; overflow-y:auto;
@@ -2878,10 +2878,11 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 #chDonut svg, #chMethodDonut svg{ display:block; }
 .g3 .legend-list{ height:80px; flex:0 0 80px; overflow-y:auto; overflow-x:hidden; align-content:start; }
 /* 第 2 行（Category Details + Pareto）等高：贴合内容高度，底部不空 */
-#catCard, #pgOverview > .card.g6:not(#monthlyCard){ height:422px; }
+#catCard{ height:422px; }
+#pgOverview > .card.g6:not(#monthlyCard):not(#catCard){ height:360px; }
 #catCard .card-h{ flex:0 0 40px; height:40px; }
 #chCat{ height:344px; overflow:auto; flex:none; }
-#chPareto{ height:380px; padding-bottom:2px; overflow:hidden; }
+#chPareto{ height:318px; padding-bottom:2px; overflow:hidden; }
 /* 第 3 行（热力图整行）：默认 10 行正好铺满，Top 15/20 在卡内滚动；列头粘性固定 */
 #heatCard{ height:500px; }
 #chHeat{
@@ -3108,7 +3109,8 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 @media (max-width:1360px){
   .kpis{ height:auto; }
   #monthlyCard, #pgOverview > .card.g3{ min-height:336px; height:auto; }
-  #catCard, #pgOverview > .card.g6:not(#monthlyCard){ min-height:422px; height:auto; }
+  #catCard{ min-height:422px; height:auto; }
+  #pgOverview > .card.g6:not(#monthlyCard):not(#catCard){ min-height:360px; height:auto; }
   #heatCard{ min-height:500px; height:auto; }
 }
 @media (max-width:1180px){
@@ -3160,15 +3162,15 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 @media (min-width:1401px){
   #pgOverview > .card:nth-child(1){ grid-column:1 / span 8; grid-row:1; }
   #pgOverview > .card:nth-child(2){ grid-column:9 / span 4; grid-row:1; }
-  #pgOverview > .card:nth-child(3){ grid-column:9 / span 4; grid-row:2; height:422px; }
+  #pgOverview > .card:nth-child(3){ grid-column:9 / span 4; grid-row:2; height:360px; }
   #pgOverview > .card:nth-child(4){ grid-column:1 / span 12; grid-row:3; }
-  #pgOverview > .card:nth-child(5){ grid-column:1 / span 8; grid-row:2; }
+  #pgOverview > .card:nth-child(5){ grid-column:1 / span 8; grid-row:2; height:360px; }
   #pgOverview > .card:nth-child(6){ grid-column:1 / span 12; grid-row:4; }
   /* 显式铺满半环卡内容区：避免同特异性 height:auto 规则按源码顺序覆盖 */
   #pgOverview > .card:nth-child(2) > .chart,
   #pgOverview > .card:nth-child(2) .legend-list{ height:288px !important; }
   #pgOverview > .card:nth-child(3) > .chart,
-  #pgOverview > .card:nth-child(3) .legend-list{ height:374px !important; }
+  #pgOverview > .card:nth-child(3) .legend-list{ height:312px !important; }
 }
 
 /* ---- 半环 + 排名条列：铺满卡片高度，同行等高不留白 ---- */
@@ -3181,7 +3183,7 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 }
 #pgOverview > .card.g3 .legend-list{
   flex:0 0 46%; height:auto; align-self:stretch; display:flex; flex-direction:column; flex-wrap:nowrap;
-  gap:5px; padding:6px 12px 10px 2px; overflow-y:auto; overflow-x:hidden;
+  justify-content:space-evenly; gap:5px; padding:6px 12px 10px 2px; overflow-y:auto; overflow-x:hidden;
   font-size:11.5px;
 }
 .legend-list .li.rank{
@@ -3206,7 +3208,13 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 #chPareto rect.pbar:hover{ opacity:.82; }
 #chPareto .pcap{ font-size:11px; font-weight:700; fill:#0E385E; }
 
-/* ---- Category Details：树状引导线与双色圆角占比条 ---- */
+/* ---- Category Details：展开后滚动固定表头 + 树状引导线与双色圆角占比条 ---- */
+#chCat .cd-tbl{ border-collapse:separate; border-spacing:0; }
+#chCat .cd-tbl thead th{
+  position:sticky; top:0; z-index:4;
+  background:#0E385E !important;
+  box-shadow:0 2px 4px rgba(14,56,94,.10);
+}
 .cd-tbl td.cd-tree{ color:#B8C4D2; font-weight:400; }
 .cd-tbl tr.cd-dept td:first-child{ box-shadow:inset 3px 0 0 #0E385E; }
 .cd-tbl tr.cd-dept td{ background:#F7F9FC; font-weight:600; }
@@ -3231,6 +3239,8 @@ button:focus-visible, select:focus-visible, input:focus-visible{
   #pgOverview > .card.g3{ grid-column:span 3; }
   #pgOverview > #catCard,
   #pgOverview > .card.g6:not(#monthlyCard):not(#catCard){ grid-column:span 6; }
+  #pgOverview > .card.g6:not(#monthlyCard):not(#catCard){ height:336px; }
+  #chPareto{ height:294px; }
   #pgOverview > .card.g3{ flex-direction:column; flex-wrap:nowrap; }
   #pgOverview > .card.g3 .card-h{ flex:0 0 auto; }
   #pgOverview > .card.g3 > .chart{ flex:0 0 auto; width:100%; height:168px; }
@@ -3324,11 +3334,9 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 .side-mask{ background:rgba(14,56,94,.14); }
 
 /* ---- Modern 其他页面：表格、分组、摘要、分页与工具的统一编辑式语言 ---- */
-.card-tools .spec-btn,
 .card-tools .btn{
   border-color:#D5DFE9; border-radius:6px; color:#546476;
 }
-.card-tools .spec-btn:hover,
 .card-tools .btn:hover{
   border-color:#0E385E; color:#0E385E; background:#EEF4FA;
 }

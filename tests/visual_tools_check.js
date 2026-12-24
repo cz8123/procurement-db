@@ -239,6 +239,16 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     }));
     chk('一次展开所有部门', expanded.rows === cdN.rows, expanded);
     chk('全展开后按钮置灰（无可展开项）', expanded.disabled === true, expanded.disabled);
+    const catSticky = await page.evaluate(() => {
+      const box = document.getElementById('chCat'), th = box.querySelector('thead th');
+      box.scrollTop = 120;
+      const r = { stuck: Math.abs(th.getBoundingClientRect().top - box.getBoundingClientRect().top) <= 2,
+                  pos: getComputedStyle(th).position, scroll: box.scrollTop };
+      box.scrollTop = 0;
+      return r;
+    });
+    chk('Category Details 展开滚动时表头固定',
+      catSticky.stuck && catSticky.pos === 'sticky' && catSticky.scroll > 0, catSticky);
 
     /* 展开态必须有对应的上钻把它们收回去 */
     const upAfter = await page.evaluate(() => {
@@ -328,9 +338,9 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
       !newUi.yAxis.includes('100M'), newUi.yAxis);
     chk('两个环形图 SVG 1:1 落像素且半径 ≥ 88（放大不留白）',
       newUi.donut.every(d => Math.abs(d.box - d.svg) <= 12 && d.r >= 88), newUi.donut);
-    chk('Category Details 全展开不滚动、与右侧卡片等高',
+    chk('Category Details 全展开不滚动、高度贴合内容',
       newUi.cat.rows >= 10 && newUi.cat.scroll <= newUi.cat.client + 1 &&
-      Math.abs(newUi.cat.cardH - newUi.cat.parH) <= 1, newUi.cat);
+      newUi.cat.cardH >= 410 && newUi.cat.cardH <= 430, newUi.cat);
     chk('侧栏底部两列展示已激活筛选条件（不含三段开关）且无滚动条',
       newUi.sideCols === 2 && newUi.sideH <= 1 &&
       !newUi.sideActive.some(t => /^(Internal|Principal|Closed|PA Appointed|Vehicle|PA Marketing)/.test(t)),
@@ -408,22 +418,24 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
       sticky.stuck && sticky.scroll > 0 && sticky.hdCols > 10 && sticky.aligned &&
       sticky.firstVisible >= sticky.headBottom - 3, sticky);
     const row2 = await page.evaluate(() => {
-      const cat = document.getElementById('catCard'), par = cat.nextElementSibling;
-      const chCat = document.getElementById('chCat'), tbl = chCat.querySelector('.cd-tbl');
+      const par = document.getElementById('chPareto').closest('.card');
+      const mth = document.getElementById('chMethodDonut').closest('.card');
       const svg = document.querySelector('#chPareto svg');
       const sr = svg.getBoundingClientRect();
       const lastText = Math.max(...[...svg.querySelectorAll('text')]
         .map(t => t.getBoundingClientRect().bottom - sr.top));
+      const ranks = [...mth.querySelectorAll('.legend-list .li.rank')];
+      const lastRank = ranks.length ? ranks[ranks.length - 1].getBoundingClientRect().bottom : 0;
+      const legend = mth.querySelector('.legend-list');
       return {
-        cardH: [Math.round(cat.getBoundingClientRect().height), Math.round(par.getBoundingClientRect().height)],
-        catBlank: Math.round(chCat.getBoundingClientRect().bottom - tbl.getBoundingClientRect().bottom),
-        catScroll: chCat.scrollHeight - chCat.clientHeight,
+        cardH: [Math.round(par.getBoundingClientRect().height), Math.round(mth.getBoundingClientRect().height)],
+        mthBlank: Math.round(legend.getBoundingClientRect().bottom - lastRank),
         paretoBlank: Math.round(+svg.getAttribute('height') - lastText)
       };
     });
-    chk('Category Details 与 Pareto 等高且底部无明显空白',
-      Math.abs(row2.cardH[0] - row2.cardH[1]) <= 1 && row2.cardH[0] <= 430 &&
-      row2.catScroll <= 1 && row2.catBlank <= 20 && row2.paretoBlank <= 20, row2);
+    chk('Pareto 与 Spend by Method 同行等高且底部无明显空白',
+      Math.abs(row2.cardH[0] - row2.cardH[1]) <= 1 && row2.cardH[0] <= 370 &&
+      row2.mthBlank <= 24 && row2.paretoBlank <= 20, row2);
     await page.evaluate(() => { document.getElementById('chHeat').scrollTop = 0; });
     const lg0 = await page.evaluate(() => {
       const h = document.getElementById('chHeat'), lg = document.getElementById('heatLegend');

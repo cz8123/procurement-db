@@ -518,10 +518,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
       document.querySelectorAll('.fdrop').length === 6, 9000, 'reason reset');
     chk('Reset 后理由段消失、筛选条仍是 6 个切片器', true);
 
-    console.log('=== 5y. 卡片右上角恢复「?」说明按钮（参考 PBI 图标组） ===');
-    chk('6 张概览卡均有 ? 且说明浮层存在、无 .hint 冗余文案',
-      await page.evaluate(() => document.querySelectorAll('#pgOverview .card-tools .spec-btn').length === 6 &&
-        !!document.getElementById('specPop') && !document.querySelector('.hint')));
+    console.log('=== 5y. 已移除所有「?」说明弹窗，保留底部 Active filters ===');
+    chk('无「?」说明按钮与说明浮层、底部 Active filters 保留、无 .hint 冗余文案',
+      await page.evaluate(() => document.querySelectorAll('.spec-btn').length === 0 &&
+        !document.getElementById('specPop') && !!document.getElementById('sideActive') &&
+        !document.getElementById('sideActive').hidden && !document.querySelector('.hint')));
 
     console.log('=== 6. 右侧抽屉中的切片器取值与 chips ===');
     await page.click('.fdrop[data-k=category] .fd-btn');
@@ -598,6 +599,9 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const fy26Txt = fmtM(fy26.kpi[0].v);
     await page.click('#fyDropBtn');
     await waitFor(page, () => !document.getElementById('fyMulti').hidden, 6000, 'fy drawer');
+    chk('Fiscal Year 下拉不遮挡财年按钮', await page.evaluate(() =>
+      document.getElementById('fyMulti').getBoundingClientRect().top >=
+      document.getElementById('fyDropBtn').getBoundingClientRect().bottom));
     await page.click('#fyMulti .fy-opt[data-fy=FY2627] input');
     await page.click('#fyMulti .fy-opt[data-fy=FY2526] input');
     await page.waitForFunction(v =>
@@ -1263,12 +1267,12 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('旧页 /dash/analysis 已重定向', legacy[1] === 302, legacy);
     chk('旧 API /api/dash/* 已下线', legacy[2] === 404, legacy);
 
-    console.log('=== 11. 当前筛选抽屉（替代旧「?」口径说明） ===');
+    console.log('=== 11. 当前筛选抽屉与侧栏 Active filters ===');
     await page.click('.pg-tab[data-page=overview]');
     await sleep(350);
-    chk('卡片 ? 口径说明按钮与浮层已恢复', await page.evaluate(() =>
-      document.querySelectorAll('#pgOverview .card-tools .spec-btn').length === 6 &&
-      !!document.getElementById('specPop')));
+    chk('「?」说明按钮与浮层已彻底移除，底部 Active filters 仍在', await page.evaluate(() =>
+      document.querySelectorAll('.spec-btn').length === 0 && !document.getElementById('specPop') &&
+      !!document.getElementById('sideActive') && !document.getElementById('sideActive').hidden));
     await page.click('.fdrop[data-k=category] .fd-btn');
     await waitFor(page, () => !document.getElementById('slicerPop').hidden, 6000, 'cat drawer');
     await page.click('#slicerPopBody .fpop-b label');

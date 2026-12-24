@@ -155,32 +155,6 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 <div class="side-mask" id="slicerMask" hidden></div>
 <div class="fy-banner" id="fyBanner" role="status" aria-live="polite"></div>
 
-<!-- Visual details (?) -->
-<div class="spec-pop" id="specPop" aria-hidden="true">
-  <div class="sp-head">
-    <div>
-      <h4 id="spTitle">Visual details</h4>
-      <p id="spSource"></p>
-    </div>
-    <button class="icon" id="spClose" title="Close">×</button>
-  </div>
-  <div class="sp-body">
-    <div class="sp-sec">
-      <div class="sp-sec-t">How this is calculated</div>
-      <ul class="sp-notes" id="spNotes"></ul>
-    </div>
-    <div class="sp-sec">
-      <div class="sp-sec-t">Fields used</div>
-      <div class="sp-fields" id="spFields"></div>
-    </div>
-    <div class="sp-sec">
-      <div class="sp-sec-t">Active filters</div>
-      <div class="sp-kv" id="spParams"></div>
-      <div class="sp-hint" id="spHint"></div>
-    </div>
-  </div>
-</div>
-
 <!-- 固定区：横贯整页的标题栏 / 页签连接带 / KPI -->
 <div class="sticky-head">
 
