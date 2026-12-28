@@ -26,22 +26,24 @@
   var NO_GEO = !GEO_PAGE_ENABLED || !!(window.__SNAP__ && window.__SNAP__.noGeo);
   /* Card 视觉对象的顶部色条：主题里所有卡片同一个 ColorId，故不按指标区分 */
   var KPI_COLORS = ['#0E385E'];
+  /* 2026-12-28 侧栏 6 个顶层切片器重排 + 简化名称：
+     Region → Brand → Expense Type → Method → Category → Sub-Cat.
+     业务子类别（cat1）从 Category 二级下拉中独立出来，替换原 Supplier Cat.（level）；
+     Company 仍收在 Region 下拉内，两个理由仍收在 Method 下拉内，保持 6 格不变。 */
   var FDEFS = [
+    { k: 'region', name: 'Region' },
+    /* Company 是 Region 的下级：不再单独占一格，收在 Region 下拉的第二段 */
+    { k: 'company', name: 'Company', parent: 'region' },
     { k: 'brand', name: 'Brand' },
-    { k: 'category', name: 'Business Category' },
-    /* 业务子类别 收在 Business Category 下拉第二段：选业务类别后只列出该部门下的类别 */
-    { k: 'cat1', name: 'Business Sub-category', parent: 'category' },
     { k: 'expense', name: 'Expense Type' },
-    { k: 'method', name: 'Procurement Method' },
+    { k: 'method', name: 'Method' },
     /* 两个单一来源理由跟 Company 一样是「下级」：不单独占筛选格，
-       收在 Procurement Method 下拉的第二/第三段（用户 11-26 明确：类似 region 切片器的方式）。
+       收在 Method 下拉的第二/第三段（用户 11-26 明确：类似 region 切片器的方式）。
        只在 Method 选中对应 SS 时才出现，两个字段互斥。 */
     { k: 'exempt_reason', name: 'Exemption Reason', parent: 'method', cond: 'SS-Exempt' },
     { k: 'single_reason', name: 'Single Source Reason', parent: 'method', cond: 'SS-Non Exempt' },
-    { k: 'level', name: 'Supplier Category' },
-    { k: 'region', name: 'Region' },
-    /* Company 是 Region 的下级：不再单独占一格，收在 Region 下拉的第二段 */
-    { k: 'company', name: 'Company', parent: 'region' }
+    { k: 'category', name: 'Category' },
+    { k: 'cat1', name: 'Sub-Cat.' }
   ];
   /* 全局三段式开关（6 枚，统一放在一个大胶囊里）：
        only    = 仅含：只保留命中项
@@ -59,7 +61,7 @@
     { k: 'oemp',     name: 'Principal',    tip: 'FC "Principal Purchase" = Yes' },
     { k: 'closed',   name: 'Closed',       tip: 'Company map "Closed" = Yes' },
     { k: 'pa',       name: 'PA Appointed', tip: 'FC "PA Appointed Supplier" = Yes' },
-    { k: 'vehicle',  name: 'Vehicle',      tip: 'FC "Business Sub-category" = Vehicle' },
+    { k: 'vehicle',  name: 'Vehicle',      tip: 'FC "Sub-Cat." = Vehicle' },
     { k: 'mkt',      name: 'PA Marketing', tip: 'FC "Marketing Activity Type" = Joint Promotion' }
   ];
   var TRI_MODES = [
@@ -106,13 +108,13 @@
   }
   function reasonOpts(k) { return (S.reasonOpts && S.reasonOpts[k]) || []; }
   /* 抽屉 = 按公司聚合（用户要求）：一行一家公司，不列 PRPO 单号，已去掉 Avg Days；
-     Business Category / Business Sub-category / Description 三列（同一合并单元格）放在
+     Category / Sub-Cat. / Description 三列（同一合并单元格）放在
      Orders 之前，按单据逐行对齐：业务类别、业务子类别、说明（悬浮显示单号·日期），超过 3 条可展开 */
   var AG_COLS = [
     { k: 'company', t: 'Company', w: 138 },
     { k: 'region', t: 'Region', w: 62 },
-    { k: 'cat', t: 'Business Category', w: 120 },
-    { k: 'sub', t: 'Business Sub-category', w: 135 },
+    { k: 'cat', t: 'Category', w: 120 },
+    { k: 'sub', t: 'Sub-Cat.', w: 135 },
     { k: 'note', t: 'Description', w: 285 },
     { k: 'n', t: 'Orders', num: 1, w: 56 },
     { k: 'amount', t: 'Spend', num: 1, w: 84 },
@@ -183,7 +185,7 @@
            data: null, loaded: false, stale: true, seq: 0, pending: false, queued: false,
            exp: {}, expC: {}, expS: {}, expI: {}, pop: null, tmp: null,
            _data: null, _list: null, _map: null, _lazy: null, _limit: 80 },
-    heatN: 10, heatDim: 'cat',                              // 热力图 Top N 与列维度（类别 / 子类别）
+    heatN: 10, heatDim: 'cat', heatDrill: null,             // 热力图 Top N、列维度与点击表头下钻的父类别
     heat: null,               // 非默认 N / 维度时的独立接口数据
     heatSeq: 0,
     seq: 0, rowSeq: 0, drawerSeq: 0
@@ -652,7 +654,7 @@
       }
     });
     var val = drop.querySelector('.fd-val');
-    if (val) val.textContent = fdText({ k: 'method', name: 'Procurement Method' });
+    if (val) val.textContent = fdText({ k: 'method', name: 'Method' });
     drop.classList.toggle('has', hasAny('method'));
     renderChips();
   }
@@ -1004,15 +1006,6 @@
       bf.textContent = list.length === 1 ? list[0]
         : (list.length ? list.length + ' fiscal years' : (dateOn ? '—' : 'All fiscal years'));
     }
-    var ac = $('#activeCnt');
-    if (ac) {
-      var sel = pageSel(), n = 0;
-      Object.keys(sel).forEach(function (k) {
-        var tri = BOOL_TOGGLES.some(function (f) { return f.k === k; });
-        if ((sel[k] || []).length && !(tri && triMode(sel[k]) === 'exclude')) n += sel[k].length;
-      });
-      ac.textContent = String(n);
-    }
   }
   function bindSideDrawer() {
     var bf = $('#fyDropBtn');
@@ -1033,8 +1026,6 @@
       var fy = $('#fyMulti');
       if (fy && !fy.hidden && !e.target.closest('#sideDateSlicer')) closeFyDrop();
     });
-    var ab = $('#activeBtn');
-    if (ab) ab.addEventListener('click', function () { openSideDrawer('Active filters', 'active', null, ab); });
     window.addEventListener('resize', function () {
       var p = $('#slicerPop');
       if (p && !p.hidden) closeSideDrawer();
@@ -1085,15 +1076,16 @@
 
   /* ---------------- 视觉对象头部工具（Power BI 模式） ----------------
      v-back  = Drill up：层级上退一级；已在顶层就清掉这张图造成的筛选（原「返回」）。
-     v-down  = Go to next level：进入下一层级（方式→理由 / 类别→子类别）。
+     v-down  = Go to next level：点击图元直接下钻（月度区域→城市→公司 / 方式→理由 / 类别→子类别），
+               头部按钮在已有父级筛选时也可直接下钻。
      v-exp   = Expand all down one level：一次展开所有下一级（类目明细的子类别）。
      v-flt   = Filters affecting this visual：列出切片器 / 全局筛选 / 本图局部筛选。
      v-hl    = Highlight 开关：点图元时淡化其他（开）或只留当前（关）。
      每个按钮只在该图「有这个能力」时出现，避免把标题挤没。 */
-  var BACK_LABEL = { region: 'Region', city: 'City', expense: 'Expense type', category: 'Business Category',
-    cat1: 'Business Sub-category',
+  var BACK_LABEL = { region: 'Region', city: 'City', expense: 'Expense type', category: 'Category',
+    cat1: 'Sub-Cat.',
     method: 'Procurement method', supplier: 'Supplier', company: 'Company',
-    sub: 'Business Sub-category' };
+    sub: 'Sub-Cat.' };
   var HL_ICON_ON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"' +
     ' stroke-width="2.1" stroke-linecap="round" aria-hidden="true">' +
     '<path d="M4 20v-6M9 20V6M14 20v-9M19 20V9"/></svg>';
@@ -1132,11 +1124,18 @@
         el.title = dt; el.setAttribute('aria-label', dt);
         return;
       }
-      /* 帕累托子类别层：先回到类别层 */
+      /* 帕累托子类别层：回到全量类别层 */
       if (isPareto && S.subLevel === 'sub') {
         el.hidden = false;
-        var st = 'Drill up — back to business category level';
+        var st = 'Drill up — back to all categories';
         el.title = st; el.setAttribute('aria-label', st);
+        return;
+      }
+      /* 热力图点击类别表头下钻态：回到类别列 */
+      if (k === 'heat' && S.heatDrill) {
+        el.hidden = false;
+        var ht = 'Drill up — back to all categories';
+        el.title = ht; el.setAttribute('aria-label', ht);
         return;
       }
       /* 月度图下钻态：公司 → 城市 → 区域 逐级回退 */
@@ -1158,7 +1157,8 @@
       el.setAttribute('aria-label', txt);
     });
 
-    /* 下一级：月度（区域 → 城市 → 公司）、方式饼图（方式 → 理由）、帕累托（类别 → 子类别） */
+    /* 下一级：月度（区域 → 城市 → 公司）、方式饼图（方式 → 理由）、帕累托（类别 → 子类别）
+       三张图统一「点击图元直接下钻」；此按钮在已有父级筛选时也可直接进入下一级 */
     $$('.v-down').forEach(function (dn) {
       var cn = dn.closest('.card');
       var f = cn && cn.querySelector('.v-flt');
@@ -1168,11 +1168,11 @@
         : nm === 'pareto' ? S.subLevel !== 'sub' : false;
       var tip = nm === 'monthly'
         ? (S.monthLevel === 'city'
-          ? 'Drill down — view companies (select a city segment first)'
-          : 'Drill down — view cities (select a region segment first)')
+          ? 'Drill down — view companies (click a city segment)'
+          : 'Drill down — view cities (click a region segment)')
         : nm === 'methodDonut'
-          ? 'Drill down — view single-source reasons (select SS-Exempt or SS-Non Exempt first)'
-          : 'Drill down — view business sub-categories (select a category bar first)';
+          ? 'Drill down — view single-source reasons (click SS-Exempt or SS-Non Exempt)'
+          : 'Drill down — view business sub-categories (click a category bar)';
       setBtn(dn, showDn, tip);
     });
 
@@ -1219,7 +1219,8 @@
 
   var EXTRA_CHIP_LABEL = {
     exempt_reason: 'Exemption Reason', single_reason: 'Single Source Reason',
-    cat1: 'Business Sub-category', sub: 'Sub-category', supplier: 'Supplier', city: 'City',
+    cat1: 'Sub-Cat.', sub: 'Sub-Cat.', level: 'Supplier Cat.',
+    supplier: 'Supplier', city: 'City',
     internal: 'Internal', oemp: 'Principal'
   };
   function renderChips() {
@@ -1285,11 +1286,22 @@
     renderSideActive();
   }
 
-  /* 侧栏底部常驻「已激活筛选条件」：按当前页独立筛选状态生成浅蓝胶囊，
+  /* 侧栏「已激活筛选条件」紧跟当前页 Reset 一行下方（2026-12-28）：
+     去掉中部 Active filters 入口按钮后，只保留这一处常驻胶囊区。 */
+  function placeSideActive() {
+    var box = $('#sideActive'); if (!box) return;
+    var pane = $('#sideFbar .side-pane[data-pane="' + S.page + '"]');
+    var row = pane && pane.querySelector('.fbar-r');
+    if (row && row.nextElementSibling !== box) {
+      row.parentNode.insertBefore(box, row.nextSibling);
+    }
+  }
+  /* 侧栏常驻「已激活筛选条件」：按当前页独立筛选状态生成浅蓝胶囊，
      复用 .chips button[data-k] 的移除委托（三段开关与多值整组清除单独标记）。 */
   function renderSideActive() {
     var box = $('#sideActiveList'), wrap = $('#sideActive');
     if (!box || !wrap) return;
+    placeSideActive();
     var show = (S.page !== 'framework' && S.page !== 'geo');
     wrap.hidden = !show;
     if (!show) return;
@@ -1653,11 +1665,11 @@
     var box = $('#chPareto');
     var pt = $('#pTitle');
     if (pt) {
-      pt.textContent = S.subLevel === 'sub' ? 'Sub-category Spend (Pareto)' : 'Business Category Spend (Pareto)';
+      pt.textContent = S.subLevel === 'sub' ? 'Sub-Cat. Spend (Pareto)' : 'Category Spend (Pareto)';
     }
     if (!rows.length) {
       emptyBox('chPareto', S.subLevel === 'sub'
-        ? 'Pick a category bar first, then drill down' : 'No categories for the current filters');
+        ? 'No sub-categories for the current filters' : 'No categories for the current filters');
       return;
     }
     var hlKey = S.subLevel === 'sub' ? 'sub' : 'category';
@@ -1827,7 +1839,7 @@
       '<b>' + pct(1) + '</b></td></tr>';
 
     box.innerHTML = '<table class="cd-tbl"><thead><tr>' +
-      '<th class="cd-cat">Business Category</th><th class="cd-cat">Business Sub-category</th>' +
+      '<th class="cd-cat">Category</th><th class="cd-cat">Sub-Cat.</th>' +
       '<th class="num">Suppliers</th><th class="num">Orders</th>' +
       '<th class="num">Spend</th><th class="num">PO Paid</th><th>Share</th></tr></thead>' +
       '<tbody>' + body + (q ? '' : total) + '</tbody></table>';
@@ -1981,7 +1993,8 @@
     var dim = $('#heatDim'); if (dim) dim.value = S.heatDim;
     var t = $('#heatTitle');
     if (t) t.textContent = 'Top ' + S.heatN + ' Suppliers × ' +
-      (S.heatDim === 'sub' ? 'Business Sub-category' : 'Business Category');
+      (S.heatDim === 'sub' ? 'Sub-Cat.' : 'Category') +
+      (S.heatDrill ? ' · ' + S.heatDrill : '');
   }
   function loadHeat() {
     syncHeatTitle();
@@ -2060,10 +2073,18 @@
     cols.forEach(function (c, i) {
       var x = L + i * cw + cw / 2;
       var lbl = dense ? truncPx(c, 62, AX_FS) : truncPx(c, 96, AX_FS);
-      head += '<text transform="translate(' + x.toFixed(1) + ',' + (T - 8) + ') rotate(' +
+      /* 类别层表头可点击下钻到该类别的 Sub-Cat. 列（与帕累托点击直接下钻一致） */
+      if (S.heatDim === 'cat') {
+        head += '<rect class="hcol hcol-hit" data-cat="' + esc(c) + '" x="' +
+          (L + i * cw).toFixed(1) + '" y="6" width="' + cw.toFixed(1) +
+          '" height="' + (T - 8) + '" fill="transparent"><title>Drill down to Sub-Cat. · ' +
+          esc(c) + '</title></rect>';
+      }
+      head += '<text' + (S.heatDim === 'cat' ? ' class="hcol" data-cat="' + esc(c) + '"' : '') +
+        ' transform="translate(' + x.toFixed(1) + ',' + (T - 8) + ') rotate(' +
         (dense ? -45 : -35) + ')" ' +
         'text-anchor="start" font-size="' + AX_FS + '" font-weight="' + AX_FW +
-        '" fill="' + AX_INK + '">' + esc(lbl) + '</text>';
+        '" fill="' + AX_INK + '" pointer-events="none">' + esc(lbl) + '</text>';
       head += '<rect class="hmargin" x="' + (L + i * cw + 1).toFixed(1) + '" y="' + (T - 3) +
         '" width="' + Math.max(2, cw - 2).toFixed(1) + '" height="3" fill-opacity="' +
         Math.max(.12, colSums[i] / maxCol).toFixed(2) + '"/>';
@@ -2099,7 +2120,7 @@
     g += '<text x="' + (L + cols.length * cw / 2) + '" y="' + (H - 6) +
       '" font-size="' + AX_FS + '" font-weight="' + AX_FW + '" fill="' + AX_INK +
       '" text-anchor="middle">' +
-      (S.heatDim === 'sub' ? 'Business Sub-category' : 'Business Category') + '</text>';
+      (S.heatDim === 'sub' ? 'Sub-Cat.' : 'Category') + '</text>';
 
     box.innerHTML = '<div class="heat-head" style="width:' + W + 'px;height:' + T + 'px">' +
       svg(W, T, head) + '</div>' +
@@ -2610,9 +2631,9 @@
       var kept = (S.sel.cat1 || []).filter(function (v) { return valid.indexOf(v) >= 0; });
       if (kept.length) S.sel.cat1 = kept; else delete S.sel.cat1;
       var dpop = $('#slicerPopBody .fpop');
-      var sec = (dpop && dpop._host && dpop._host.dataset.k === 'category')
+      var sec = (dpop && dpop._host && dpop._host.dataset.k === 'cat1')
         ? $('#slicerPopBody .fsec[data-k="cat1"] .fpop-b')
-        : $('.fdrop[data-k="category"] .fsec[data-k="cat1"] .fpop-b');
+        : $('.fdrop[data-k="cat1"] .fpop-b');
       if (sec) sec.innerHTML = optBody('cat1');
       updateFilterLabels();
     });
@@ -2630,15 +2651,37 @@
       saveView();
       loadHeat();
     });
-    // 热力图：列维度下拉（业务类别 / 业务子类别，切换维度而非筛选）
+    // 热力图：列维度下拉（Category / Sub-Cat.，切换维度而非筛选）
     var dsel = $('#heatDim');
     if (dsel) dsel.addEventListener('change', function (e) {
       var dim = e.target.value === 'sub' ? 'sub' : 'cat';
+      /* 手动切回类别列时退出点击表头造成的下钻，避免残留类别筛选 */
+      if (dim === 'cat' && S.heatDrill) {
+        S.heatDrill = null;
+        setSel('category', []);
+        renderFilters(); updateVisualTools();
+      }
       if (dim === S.heatDim) return;
       S.heatDim = dim;
       S.heat = null;
       saveView();
       loadHeat();
+    });
+    /* 热力图：点击类别表头 → 直接下钻到该类别的 Sub-Cat. 列 */
+    var hbox = $('#chHeat');
+    if (hbox) hbox.addEventListener('click', function (e) {
+      var c = e.target.closest('.hcol[data-cat]');
+      if (!c || S.heatDim !== 'cat') return;
+      var cat = c.dataset.cat;
+      if (!cat) return;
+      S.heatDrill = cat;
+      S.heatDim = 'sub';
+      S.heat = null;
+      setSel('category', [cat]);
+      setSel('sub', []);
+      clearHl();
+      renderFilters(); updateVisualTools(); saveView(); loadAll();
+      toast('Drilled down to Sub-Cat. · ' + cat);
     });
     // 页签切换（右上角页签胶囊）
     var tabs = $('#pgTabList');
@@ -2826,14 +2869,27 @@
         toast(was === 'company' ? 'Back to cities' : 'Back to regions');
         return;
       }
-      /* 帕累托子类别层：先回类别层（保留类别筛选，PBI 退一级不动父级选择） */
+      /* 帕累托子类别层：回类别层并清掉下钻带入的类别筛选，回到全量图
+         （与月度图 city → region 上钻口径一致） */
       if (k === 'category' && S.subLevel === 'sub' &&
           bcard && bcard.querySelector('#chPareto')) {
         S.subLevel = null;
         clearHl();
         setSel('sub', []);
-        renderFilters(); loadAll();
-        toast('Back to categories');
+        setSel('category', []);
+        renderFilters(); updateVisualTools(); loadAll();
+        toast('Back to all categories');
+        return;
+      }
+      /* 热力图下钻态：回类别列并清掉下钻带入的类别筛选 */
+      if (k === 'heat' && S.heatDrill) {
+        S.heatDrill = null;
+        S.heatDim = 'cat';
+        S.heat = null;
+        clearHl();
+        setSel('category', []);
+        renderFilters(); updateVisualTools(); saveView(); loadAll();
+        toast('Back to all categories');
         return;
       }
       clearHl();
@@ -2850,7 +2906,7 @@
       var f = el.closest('.card') && el.closest('.card').querySelector('.v-flt');
       return f ? f.dataset.flt : '';
     }
-    // 转至下一级
+    // 转至下一级（备用入口：已有父级筛选时直接下钻；常规操作是直接点图元）
     document.addEventListener('click', function (e) {
       var b = e.target.closest('.v-down');
       if (!b || b.hidden) return;
@@ -2858,33 +2914,22 @@
       var nm = cardName(b);
       if (nm === 'monthly') {
         if (S.mMode !== 'region') { toast('Drill-down works in Region view'); return; }
-        if (S.monthLevel === 'region') {
-          if (!(S.sel.region || []).length) {
-            toast('Pick a region segment first, then drill down'); return;
-          }
-          S.monthLevel = 'city';
-          setSel('city', []); setSel('company', []);
-          clearHl(); renderFilters(); updateVisualTools(); saveView(); loadAll();
-          toast('Drilled down to cities');
-          return;
+        var rk = S.monthLevel === 'city' ? 'city' : 'region';
+        if (!(S.sel[rk] || []).length) {
+          toast('Click a ' + rk + ' segment to drill down'); return;
         }
-        if (S.monthLevel === 'city') {
-          if (!(S.sel.city || []).length) {
-            toast('Pick a city segment first, then drill down'); return;
-          }
-          S.monthLevel = 'company';
-          setSel('company', []);
-          clearHl(); renderFilters(); updateVisualTools(); saveView(); loadAll();
-          toast('Drilled down to companies');
-          return;
-        }
+        S.monthLevel = rk === 'city' ? 'company' : 'city';
+        setSel('city', S.monthLevel === 'city' ? (S.sel.city || []) : []);
+        setSel('company', []);
+        clearHl(); renderFilters(); updateVisualTools(); saveView(); loadAll();
+        toast(S.monthLevel === 'city' ? 'Drilled down to cities' : 'Drilled down to companies');
         return;
       }
       if (nm === 'methodDonut') {
         var ms = (S.sel.method || []).filter(function (v) {
           return v === 'SS-Exempt' || v === 'SS-Non Exempt';
         });
-        if (!ms.length) { toast('Pick SS-Exempt or SS-Non Exempt first, then drill down'); return; }
+        if (!ms.length) { toast('Click SS-Exempt or SS-Non Exempt to drill down'); return; }
         S.methodDrill = ms[0];
         clearHl(); renderMethodDonut(); updateVisualTools(); saveView();
         loadMethodDrill(S.methodDrill, function () { renderMethodDonut(); });
@@ -2892,10 +2937,11 @@
       }
       if (nm === 'pareto') {
         if (!(S.sel.category || []).length) {
-          toast('Pick a category bar first, then drill down'); return;
+          toast('Click a category bar to drill down'); return;
         }
         S.subLevel = 'sub';
-        clearHl(); renderPareto(); updateVisualTools(); saveView();
+        setSel('sub', []);
+        clearHl(); renderFilters(); updateVisualTools(); saveView(); loadAll();
         toast('Drilled down to sub-categories');
       }
     });
@@ -2928,8 +2974,8 @@
 
     /* 影响此视觉对象的筛选器与切片器（PBI 头部漏斗） */
     var VT_LABEL = {
-      region: 'Region', city: 'City', company: 'Company', category: 'Business Category', cat1: 'Business Sub-category', sub: 'Sub-category',
-      expense: 'Expense Type', level: 'Supplier Category', method: 'Procurement Method',
+      region: 'Region', city: 'City', company: 'Company', category: 'Category', cat1: 'Sub-Cat.', sub: 'Sub-Cat.',
+      expense: 'Expense Type', level: 'Supplier Cat.', method: 'Method',
       brand: 'Brand', supplier: 'Supplier',
       internal: 'Internal', oemp: 'Principal', closed: 'Closed', pa: 'PA Appointed',
       vehicle: 'Vehicle', mkt: 'PA Marketing',
@@ -2959,7 +3005,7 @@
       } else if (name === 'methodDonut') {
         if (S.methodDrill) out.push(['Drill level', S.methodDrill + ' → reason']);
       } else if (name === 'pareto') {
-        if (S.subLevel === 'sub') out.push(['Drill level', 'Category → Sub-category']);
+        if (S.subLevel === 'sub') out.push(['Drill level', 'Category → Sub-Cat.']);
       } else if (name === 'monthly') {
         if (S.monthLevel !== 'region') {
           out.push(['Drill level', 'Region → City → Company (' + S.monthLevel + ')']);
@@ -3030,7 +3076,8 @@
     $('#btnReset').addEventListener('click', function () {
       S.sel = newBool();
       S.from = ''; S.to = '';
-      S.methodDrill = null; S.subLevel = null; S.monthLevel = 'region'; clearHl();
+      S.methodDrill = null; S.subLevel = null; S.monthLevel = 'region';
+      S.heatDrill = null; S.heatDim = 'cat'; clearHl();
       renderFilters(); renderFyMulti(); syncDateSlicer();
       refreshCompanyOptions(); loadAll();
       toast('Filters reset');
@@ -3144,13 +3191,22 @@
     $('#chPareto').addEventListener('click', function (e) {
       var r = e.target.closest('rect.pbar');
       if (!r || r.dataset.other) return;
-      var key = S.subLevel === 'sub' ? 'sub' : 'category';
       var cat = r.dataset.cat;
-      var list = (S.sel[key] || []).slice();
+      if (S.subLevel !== 'sub') {
+        /* 类别层：点柱直接下钻到该类别的子类别层（与月度段 / 方式扇区口径一致） */
+        setSel('category', [cat]);
+        setSel('sub', []);
+        S.subLevel = 'sub';
+        clearHl(); renderFilters(); updateVisualTools(); saveView(); loadAll();
+        toast('Drilled down to sub-categories · ' + cat);
+        return;
+      }
+      /* 子类别层没有更下一级：点柱做交叉筛选 / 高亮 */
+      var list = (S.sel.sub || []).slice();
       var i = list.indexOf(cat);
       if (i >= 0) list.splice(i, 1); else list.push(cat);
-      beginHl('pareto', key, list);
-      setSel(key, list); renderFilters(); loadAll();
+      beginHl('pareto', 'sub', list);
+      setSel('sub', list); renderFilters(); loadAll();
     });
     function toggleSel(key, vals, src) {
       var list = (S.sel[key] || []).slice(), hit = true;
@@ -3287,7 +3343,7 @@
       if (row) v = row.vals[hd.cols.indexOf(c.dataset.cat)] || 0;
       var supRow = row && (row.en || supEn(row.k));
       showTip('<b>' + esc(supRow || c.dataset.sup) + '</b>' +
-        '<div class="tip-row"><span>' + (S.heatDim === 'sub' ? 'Business Sub-category' : 'Business Category') +
+        '<div class="tip-row"><span>' + (S.heatDim === 'sub' ? 'Sub-Cat.' : 'Category') +
         '</span><span>' + esc(c.dataset.cat) + '</span></div>' +
         '<div class="tip-row"><span>Amount</span><span>' + money(v, 1) + '</span></div>',
         e.clientX, e.clientY);
@@ -3767,7 +3823,7 @@
     });
     $('#geoYoyNote').textContent = (d.pyFy || 'PY') + ' → ' + d.fy +
       ' · unit M · green = increase, red = decrease · FY in progress';
-    $('#geoTbl thead').innerHTML = '<tr><th>Business Category</th><th>PY</th><th>AC ↓</th>' +
+    $('#geoTbl thead').innerHTML = '<tr><th>Category</th><th>PY</th><th>AC ↓</th>' +
       '<th>ΔPY</th><th>ΔPY%</th></tr>';
     $('#geoTbl tbody').innerHTML = cats.map(function (r, i) {
       var on = picked.indexOf(r.cat) >= 0;
@@ -3962,7 +4018,7 @@
         subLevel: S.subLevel || '',
         catDept: Object.keys(S.catDept || {}),
         mMode: S.mMode, monthLevel: S.monthLevel,
-        heatN: S.heatN, heatDim: S.heatDim,
+        heatN: S.heatN, heatDim: S.heatDim, heatDrill: S.heatDrill || '',
         geoMetric: S.geo.metric,
         geoFy: S.geo.fy || '',
         geoSelected: S.geo.selected || [],
@@ -4014,6 +4070,7 @@
     if (v.monthLevel === 'city' || v.monthLevel === 'company') S.monthLevel = v.monthLevel;
     if ([5, 10, 15, 20].indexOf(+v.heatN) >= 0) S.heatN = +v.heatN;
     if (v.heatDim === 'cat' || v.heatDim === 'sub') S.heatDim = v.heatDim;
+    S.heatDrill = typeof v.heatDrill === 'string' && v.heatDrill ? v.heatDrill : null;
     if (GEO_LABELS[v.geoMetric]) S.geo.metric = v.geoMetric;
     if (typeof v.geoFy === 'string') S.geo.fy = v.geoFy;
     if (Object.prototype.toString.call(v.geoSelected) === '[object Array]') {
@@ -4175,6 +4232,27 @@
     return true;
   }
 
+  /* 侧栏滚轮不穿透到主页面：内部滚动容器沿可滚方向正常滚，
+     到边界或落在非滚动区时吞掉滚轮（兼容不支持 overscroll-behavior 的浏览器） */
+  (function () {
+    var nav = $('#pgTabs');
+    if (!nav) return;
+    function canScrollIn(el, dy) {
+      for (var n = el; n && n !== nav; n = n.parentElement) {
+        var oy = getComputedStyle(n).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && n.scrollHeight > n.clientHeight + 1) {
+          var atTop = n.scrollTop <= 0, atBot = n.scrollTop + n.clientHeight >= n.scrollHeight - 1;
+          if ((dy < 0 && !atTop) || (dy > 0 && !atBot)) return true;
+        }
+      }
+      return false;
+    }
+    nav.addEventListener('wheel', function (e) {
+      if (canScrollIn(e.target, e.deltaY)) return;
+      e.preventDefault();
+    }, { passive: false });
+  })();
+
   /* 侧栏常驻：按当前页切换专属筛选面板，KPI 行只属于 Overview */
   function showChrome(show) {
     closeSideDrawer();
@@ -4184,10 +4262,9 @@
       p.hidden = (p.dataset.pane !== S.page);
     });
     /* 除 Framework 外，其余页面统一复用 Overview 的侧边切片器（状态各自独立） */
-    var shared = $('#sideShared'), ab = $('#activeBtn');
+    var shared = $('#sideShared');
     var showShared = (S.page !== 'framework' && S.page !== 'geo');
     if (shared) shared.hidden = !showShared;
-    if (ab) ab.hidden = !showShared;
     var sp = $('#sidePgName'); if (sp) sp.textContent = (PAGES[S.page] || {}).label || '';
     var dl = $('#sideDateLabel'); if (dl) dl.textContent = (S.page === 'framework') ? 'Start Date' : 'Date Range';
     var sm = $('#sideDateSlicer'); if (sm) sm.hidden = (S.page === 'geo');
@@ -4271,28 +4348,27 @@
        2026-12-16 起去掉采购 Category / Sub-Category 两列，业务类别移到业务子类别前；
        短列只要放下表头 + 漏斗 + 一个分组行，余量全给 Supplier / Note；
        金额两列要容得下表头「PRPO Amount (RMB)」，否则表头被省略号截掉。 */
+  /* 2026-12-28 用户要求：Company 表格去掉 Method / Reason 两列，
+     其余列按比例补足至 100%（12 列），分组行 colspan 同步改为动态计算。 */
   var DT_COLS = [
-    { k: 'region',   t: 'Region',              w: '4.5%' },
+    { k: 'region',   t: 'Region',              w: '5.0%' },
     /* 城市：dash_po.City_cn，区域的下级、公司的上级（五级树第二层）；
        列宽要容得下 + 按钮与 3 字城市名，否则被省略号截成「…」 */
-    { k: 'city',     t: 'City',                w: '6.0%' },
-    { k: 'company',  t: 'Company',             w: '7.5%' },
+    { k: 'city',     t: 'City',                w: '6.5%' },
+    { k: 'company',  t: 'Company',             w: '8.5%' },
     /* 业务类别必须在业务子类别前面；2026-12-22 起去掉 Internal Purchase（cat3） */
-    { k: 'deptcat',  t: 'Business Category',   w: '8.0%' },
-    { k: 'cat1',     t: 'Business Sub-category', w: '8.5%' },
-    { k: 'cat2',     t: 'Insurance Category',  w: '6.5%' },
+    { k: 'deptcat',  t: 'Category',   w: '9.0%' },
+    { k: 'cat1',     t: 'Sub-Cat.', w: '9.5%' },
+    { k: 'cat2',     t: 'Insurance Cat.',  w: '7.5%' },
     /* 市场活动类型：紧跟保险类别，取值 dim_fc_category."市场活动类型" */
-    { k: 'mtype',    t: 'Marketing Activity Type', w: '8.0%' },
-    { k: 'supplier', t: 'Supplier',            w: '8.0%' },
-    { k: 'method',   t: 'Method',              w: '6.0%' },
-    /* 豁免单一来源的理由 / 单一来源采购理由 不会同时出现，合并成一列 */
-    { k: 'reason',   t: 'Reason',              w: '5.0%' },
+    { k: 'mtype',    t: 'Marketing Type', w: '9.0%' },
+    { k: 'supplier', t: 'Supplier',            w: '9.0%' },
     /* 说明：一行显示 + 省略号（全文在悬停浮窗里） */
-    { k: 'note',     t: 'Note',                w: '11.5%', long: 1 },
+    { k: 'note',     t: 'Note',                w: '13.0%', long: 1 },
     /* 申请日期（ISO 文本）：只给搜索，不给取值勾选 */
-    { k: 'date',     t: 'Date',                w: '4.0%', qonly: 1 },
-    { k: 'amount',   t: 'PRPO Amount',         w: '11.0%', num: 1 },
-    { k: 'paid',     t: 'PO Paid',             w: '5.5%', num: 1 }
+    { k: 'date',     t: 'Date',                w: '4.5%', qonly: 1 },
+    { k: 'amount',   t: 'PRPO Amount',         w: '12.5%', num: 1 },
+    { k: 'paid',     t: 'PO Paid',             w: '6.0%', num: 1 }
   ];
   var DT_TEXT = DT_COLS.filter(function (c) { return !c.num; });
 
@@ -4469,7 +4545,7 @@
       '<td data-tip="' + esc(rk) + '"><button type="button" class="dt-toggle" data-toggle-region="' + esc(rk) +
       '" title="' + (rOpen ? 'Collapse' : 'Expand') + ' ' + esc(rk) + '">' +
       (rOpen ? '−' : '+') + '</button>' + esc(rk || '(blank)') + '</td>' +
-      '<td colspan="11" class="dt-gmeta">region subtotal · ' +
+      '<td colspan="' + (DT_COLS.length - 3) + '" class="dt-gmeta">region subtotal · ' +
       nf(rg.n, 0) + ' orders</td>' +
       dtNumCellHtml(view, rg.amount, 'amount') + dtNumCellHtml(view, rg.paid, 'paid') + '</tr>';
   }
@@ -4480,7 +4556,7 @@
       '<td class="dt-tree">└</td><td data-tip="' + esc(ykName) + '"><button type="button" class="dt-toggle" data-toggle-city="' +
       esc(ykey) + '" title="' + (yOpen ? 'Collapse' : 'Expand') + ' ' + esc(ykName) + '">' +
       (yOpen ? '−' : '+') + '</button>' + esc(ykName || '(blank)') + '</td>' +
-      '<td colspan="10" class="dt-gmeta">city subtotal · ' +
+      '<td colspan="' + (DT_COLS.length - 4) + '" class="dt-gmeta">city subtotal · ' +
       nf(yg.n, 0) + ' orders</td>' +
       dtNumCellHtml(view, yg.amount, 'amount') + dtNumCellHtml(view, yg.paid, 'paid') + '</tr>';
   }
@@ -4493,7 +4569,7 @@
       '<td data-tip="' + esc(ckName) + '"><button type="button" class="dt-toggle" data-toggle-company="' +
       esc(key) + '" title="' + (cOpen ? 'Collapse' : 'Expand') + ' ' + esc(ckName) + '">' +
       (cOpen ? '−' : '+') + '</button>' + esc(ckName || '(blank)') + '</td>' +
-      '<td colspan="9" class="dt-gmeta">company subtotal · ' +
+      '<td colspan="' + (DT_COLS.length - 5) + '" class="dt-gmeta">company subtotal · ' +
       nf(cg.n, 0) + ' orders</td>' +
       dtNumCellHtml(view, cg.amount, 'amount') + dtNumCellHtml(view, cg.paid, 'paid') + '</tr>';
   }
@@ -4525,7 +4601,7 @@
       return '<td data-tip="' + esc(tip) + '">' + esc(disp) + '</td>';
     }).join('') + '</tr>';
   }
-  /* 业务类别行：+ 号落在 Business Category 列（第 4 列），展开后出业务子类别行 */
+  /* 业务类别行：+ 号落在 Category 列（第 4 列），展开后出业务子类别行 */
   function dtDeptRowHtml(view, g, ykName, ckName, dn) {
     var rk = g.region, key = dtCaKey(rk, ckName, dn);
     var a = g.cys[ykName].cos[ckName].cats[dn].agg, open = !!S.detail.expD[key];
@@ -4536,10 +4612,10 @@
       esc(key) + '" title="' + (open ? 'Collapse' : 'Expand') + ' ' + esc(dn) + '">' +
       (open ? '−' : '+') + '</button>' + esc(dn || '(blank)') +
       '<i class="dt-gn">' + nf(a.n, 0) + ' orders</i></td>' +
-      '<td colspan="8" class="dt-gmeta">category subtotal</td>' +
+      '<td colspan="' + (DT_COLS.length - 6) + '" class="dt-gmeta">category subtotal</td>' +
       dtNumCellHtml(view, a.amount, 'amount') + dtNumCellHtml(view, a.paid, 'paid') + '</tr>';
   }
-  /* 业务子类别行：+ 号落在 Business Sub-category 列（第 5 列），展开后铺单据明细 */
+  /* 业务子类别行：+ 号落在 Sub-Cat. 列（第 5 列），展开后铺单据明细 */
   function dtSubRowHtml(view, g, ykName, ckName, dn, sn) {
     var rk = g.region, key = dtScKey(rk, ckName, dn, sn);
     var a = g.cys[ykName].cos[ckName].cats[dn].subs[sn].agg, open = !!S.detail.expS[key];
@@ -4550,7 +4626,7 @@
       esc(key) + '" title="' + (open ? 'Collapse' : 'Expand') + ' ' + esc(sn) + '">' +
       (open ? '−' : '+') + '</button>' + esc(sn || '(blank)') +
       '<i class="dt-gn">' + nf(a.n, 0) + ' orders</i></td>' +
-      '<td colspan="7" class="dt-gmeta">sub-category subtotal</td>' +
+      '<td colspan="' + (DT_COLS.length - 7) + '" class="dt-gmeta">sub-category subtotal</td>' +
       dtNumCellHtml(view, a.amount, 'amount') + dtNumCellHtml(view, a.paid, 'paid') + '</tr>';
   }
   function dtSubBlockHtml(view, g, ykName, ckName, dn, sn) {
@@ -4844,10 +4920,10 @@
      2026-12-22 起保险类别不再 + 展开，改为普通列展示；三级折叠：供应商 → 业务类别 → 业务子类别。 */
   var SUP_COLS = [
     { k: 'supplier', t: 'Supplier',              w: '14%' },
-    { k: 'deptcat',  t: 'Business Category',     w: '11.5%' },
-    { k: 'cat1',     t: 'Business Sub-category', w: '12.5%' },
-    { k: 'cat2',     t: 'Insurance Category',    w: '8.5%' },
-    { k: 'mtype',    t: 'Marketing Activity Type', w: '9.5%' },
+    { k: 'deptcat',  t: 'Category',     w: '11.5%' },
+    { k: 'cat1',     t: 'Sub-Cat.', w: '12.5%' },
+    { k: 'cat2',     t: 'Insurance Cat.',    w: '8.5%' },
+    { k: 'mtype',    t: 'Marketing Type', w: '9.5%' },
     { k: 'note',     t: 'Note',                  w: '16%', long: 1 },
     { k: 'date',     t: 'Date',                  w: '7%', qonly: 1 },
     { k: 'amount',   t: 'PRPO Amount', num: 1,   w: '10.5%' },
@@ -4856,11 +4932,11 @@
   /* By Category 与 Suppliers 同构，只是 Supplier 列挪到 Insurance Category 前面，
      三级折叠为「业务类别 → 业务子类别 → 供应商」，保险类别（cat2）作为普通列显示 */
   var CAT_COLS = [
-    { k: 'deptcat',  t: 'Business Category',     w: '11.5%' },
-    { k: 'cat1',     t: 'Business Sub-category', w: '12.5%' },
+    { k: 'deptcat',  t: 'Category',     w: '11.5%' },
+    { k: 'cat1',     t: 'Sub-Cat.', w: '12.5%' },
     { k: 'supplier', t: 'Supplier',              w: '14%' },
-    { k: 'cat2',     t: 'Insurance Category',    w: '8.5%' },
-    { k: 'mtype',    t: 'Marketing Activity Type', w: '9.5%' },
+    { k: 'cat2',     t: 'Insurance Cat.',    w: '8.5%' },
+    { k: 'mtype',    t: 'Marketing Type', w: '9.5%' },
     { k: 'note',     t: 'Note',                  w: '16%', long: 1 },
     { k: 'date',     t: 'Date',                  w: '7%', qonly: 1 },
     { k: 'amount',   t: 'PRPO Amount', num: 1,   w: '10.5%' },

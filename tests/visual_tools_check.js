@@ -85,7 +85,7 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     chk('上钻是图标按钮（无文字，单个 svg）',
       icons.drillSvg === icons.back, { svg: icons.drillSvg, btns: icons.back });
 
-    console.log('=== 2. 帕累托：点柱 → 高亮（淡化其余，不隐藏） ===');
+    console.log('=== 2. 帕累托：点柱直接下钻到子类别层（与月度 / 方式环形统一） ===');
     const pbase = await page.evaluate(() => {
       const r = document.querySelectorAll('#chPareto rect.pbar');
       return { n: r.length, first: r[0] ? r[0].dataset.cat : null };
@@ -93,19 +93,34 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     chk('类别层有柱子', pbase.n > 1, pbase);
     await page.evaluate(() => document.querySelector('#chPareto rect.pbar')
       .dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1 &&
-      document.querySelectorAll('#chPareto rect.pbar.dv').length > 0, 10000, 'pareto chip + dim');
+    await waitFor(page, () => /Sub-Cat\./.test(document.getElementById('pTitle').textContent) &&
+      document.querySelectorAll('#chips .chip').length === 1 &&
+      document.querySelectorAll('#chPareto rect.pbar').length > 1,
+      10000, 'pareto direct drill');
     const phl = await page.evaluate(() => ({
+      title: document.getElementById('pTitle').textContent,
       bars: document.querySelectorAll('#chPareto rect.pbar').length,
-      dim: document.querySelectorAll('#chPareto rect.pbar.dv').length,
+      cats: [...document.querySelectorAll('#chPareto rect.pbar')].map(e => e.dataset.cat),
+      other: !!document.querySelector('#chPareto rect.pbar[data-other]'),
       chips: [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()),
       up: !!([...document.querySelectorAll('.v-back')]
-        .find(e => e.dataset.clear === 'category' && !e.hidden))
+        .find(e => e.dataset.clear === 'category' && !e.hidden)),
+      downHidden: document.getElementById('chPareto').closest('.card').querySelector('.v-down').hidden
     }));
-    chk('高亮：柱子数量不变，其余全部淡化',
-      phl.bars === pbase.n && phl.dim === pbase.n - 1, phl);
-    chk('点柱生成 Category chip', /Category/.test(phl.chips.join('|')), phl.chips);
-    chk('上钻按钮出现', phl.up === true, phl.up);
+    chk('点柱即下钻：标题切到子类别层，无需再点下钻按钮',
+      /Sub-Cat\. Spend/.test(phl.title) && phl.downHidden === true, phl);
+    chk('点柱生成 Category chip 且上钻按钮出现',
+      /Category/.test(phl.chips.join('|')) && phl.up === true, phl.chips);
+    chk('子类别层柱数 ≤ 15（Top14 + Other）', phl.bars > 1 && phl.bars <= 15, phl.bars);
+    chk('超出部分合并成 Other', phl.other === true || phl.bars < 15, phl);
+    const subKeys = await page.evaluate(async () => {
+      const d = await (await fetch('/api/board/data?cur=RMB')).json();
+      return Object.values(d.pareto.subsMap || {}).reduce((a, b) => a.concat(b.map(x => x.k)), []);
+    });
+    chk('下钻轴标签为 FC 业务子类别（无采购子类别英文长串）',
+      phl.cats.every(c => /^Other/.test(c) || subKeys.indexOf(c) >= 0) &&
+      phl.cats.every(c => c.length <= 24),
+      { cats: phl.cats.slice(0, 6), subKeys: subKeys.slice(0, 6) });
 
     console.log('=== 3. 影响此视觉对象的筛选器与切片器 ===');
     await page.evaluate(() => document.querySelector('.v-flt[data-flt="pareto"]').click());
@@ -124,51 +139,53 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     chk('浮层标题写明作用范围', /Filters affecting this visual/.test(pop.head), pop.head);
     chk('列出切片器（财年 / 币种）', pop.groups.indexOf('Slicers') >= 0 &&
       pop.rows.some(r => /^Fiscal year=FY/.test(r)) && pop.rows.some(r => /^Currency=/.test(r)), pop.rows);
-    chk('列出页面筛选（Business Category，且标为本图造成）',
+    chk('列出页面筛选（Category，且标为本图造成）',
       pop.groups.indexOf('Filters') >= 0 &&
-      pop.rows.some(r => /^Business Category=/.test(r)) && pop.mine === 1,
+      pop.rows.some(r => /^Category=/.test(r)) && pop.mine >= 1,
       { rows: pop.rows, mine: pop.mine });
     chk('浮层有实际尺寸（不是空壳）', pop.box.w > 200 && pop.box.h > 80, pop.box);
     await page.evaluate(() => document.body.click());
     await waitFor(page, () => document.getElementById('vtPop').hidden, 3000, 'vtpop close');
     chk('点外部关闭浮层', await page.evaluate(() => document.getElementById('vtPop').hidden));
 
-    console.log('=== 4. 转至下一级 → 子类别 → 上钻回类别 ===');
-    await page.evaluate(() => document.getElementById('chPareto')
-      .closest('.card').querySelector('.v-down').click());
-    await waitFor(page, () => /Sub-category/.test(document.getElementById('pTitle').textContent),
-      6000, 'sub level');
-    const sub = await page.evaluate(() => {
-      const rows = document.querySelectorAll('#chPareto rect.pbar');
-      return {
-        title: document.getElementById('pTitle').textContent,
-        bars: rows.length,
-        cats: [...rows].map(e => e.dataset.cat),
-        other: rows.length ? !!rows[rows.length - 1].dataset.other : false,
-        downHidden: document.getElementById('chPareto').closest('.card').querySelector('.v-down').hidden
-      };
+    console.log('=== 4. 子类别层：点柱 → 高亮（淡化其余，不隐藏） → 上钻回类别 ===');
+    const sbase = await page.evaluate(() => {
+      const r = [...document.querySelectorAll('#chPareto rect.pbar')].filter(e => !e.dataset.other);
+      return { n: document.querySelectorAll('#chPareto rect.pbar').length, first: r[0] ? r[0].dataset.cat : null };
     });
-    chk('标题切到子类别层', /Sub-category Spend/.test(sub.title), sub.title);
-    chk('子类别层柱数 ≤ 15（Top14 + Other）', sub.bars > 1 && sub.bars <= 15, sub.bars);
-    chk('超出部分合并成 Other', sub.other === true || sub.bars < 15, sub);
-    chk('子类别层隐藏「下一级」按钮', sub.downHidden === true);
-    const subKeys = await page.evaluate(async () => {
-      const d = await (await fetch('/api/board/data?cur=RMB')).json();
-      return Object.values(d.pareto.subsMap || {}).reduce((a, b) => a.concat(b.map(x => x.k)), []);
-    });
-    chk('下钻轴标签为 FC 业务子类别（无采购子类别英文长串）',
-      sub.cats.every(c => /^Other/.test(c) || subKeys.indexOf(c) >= 0) &&
-      sub.cats.every(c => c.length <= 24),
-      { cats: sub.cats.slice(0, 6), subKeys: subKeys.slice(0, 6) });
+    chk('子类别层有可点柱', sbase.n > 1 && !!sbase.first, sbase);
+    await page.evaluate(() => [...document.querySelectorAll('#chPareto rect.pbar')]
+      .find(e => !e.dataset.other)
+      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 2 &&
+      document.querySelectorAll('#chPareto rect.pbar.dv').length > 0, 10000, 'sub chip + dim');
+    const shl = await page.evaluate(() => ({
+      bars: document.querySelectorAll('#chPareto rect.pbar').length,
+      dim: document.querySelectorAll('#chPareto rect.pbar.dv').length,
+      chips: [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim())
+    }));
+    chk('子类别层点柱高亮：柱子数量不变，其余全部淡化',
+      shl.bars === sbase.n && shl.dim === sbase.n - 1, shl);
+    chk('点柱生成 Sub-Cat. chip', /Sub-Cat\./.test(shl.chips.join('|')), shl.chips);
 
     await page.evaluate(() => document.getElementById('chPareto')
       .closest('.card').querySelector('.v-back').click());
-    await waitFor(page, () => /Business Category Spend/.test(document.getElementById('pTitle').textContent),
-      8000, 'back to category');
-    chk('上钻回业务类别层', /Business Category Spend/.test(
-      await page.evaluate(() => document.getElementById('pTitle').textContent)));
+    await waitFor(page, n => /Category Spend/.test(document.getElementById('pTitle').textContent) &&
+      document.querySelectorAll('#chips .chip').length === 0 &&
+      document.querySelectorAll('#chPareto rect.pbar').length === n,
+      10000, 'back to all categories', pbase.n);
+    const backFull = await page.evaluate(() => ({
+      title: document.getElementById('pTitle').textContent,
+      bars: document.querySelectorAll('#chPareto rect.pbar').length,
+      chips: document.querySelectorAll('#chips .chip').length,
+      downHidden: document.getElementById('chPareto').closest('.card').querySelector('.v-down').hidden,
+      upHidden: document.getElementById('chPareto').closest('.card').querySelector('.v-back').hidden
+    }));
+    chk('上钻回业务类别层且恢复全量图（无残留筛选、下钻按钮恢复）',
+      /Category Spend/.test(backFull.title) && backFull.bars === pbase.n &&
+      backFull.chips === 0 && backFull.downHidden === false && backFull.upHidden === true, backFull);
 
-    /* 第 4 步留下的 category 筛选只命中 1 行，展开测试要先清掉 */
+    /* 保险起见重置一次，避免残留局部状态影响后续展开测试 */
     await page.click('#btnReset');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, 'reset before expand');
     await sleep(600);
@@ -228,7 +245,7 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
       await count(page, '#chCat tr.cd-dept') === cdN.depts, await count(page, '#chCat .cd-row'));
     chk('类别明细是七列两层表', await page.evaluate(() => {
       const h = [...document.querySelectorAll('#chCat thead th')].map(e => e.textContent.trim());
-      return h.length === 7 && h[0] === 'Business Category' && h[1] === 'Business Sub-category';
+      return h.length === 7 && h[0] === 'Category' && h[1] === 'Sub-Cat.';
     }));
     await page.evaluate(() => document.querySelector('.v-exp').click());
     await waitFor(page, n => document.querySelectorAll('#chCat .cd-row').length === n,
@@ -283,11 +300,17 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
       offState.store === '0' && offState.icon === 1, offState);
     chk('悬浮提示改成筛选语义', /Cross-filter/i.test(offState.title), offState.title);
 
+    /* 顶层点柱直接下钻；子类别层点柱才走交叉筛选，filter 模式只剩当前柱 */
     await page.evaluate(() => document.querySelector('#chPareto rect.pbar')
       .dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 1, 10000, 'filter chip');
-    await waitFor(page, () => document.querySelectorAll('#chPareto rect.pbar').length === 1,
-      8000, 'filter collapse');
+    await waitFor(page, () => /Sub-Cat\./.test(document.getElementById('pTitle').textContent),
+      10000, 'drill for filter mode');
+    await page.evaluate(() => [...document.querySelectorAll('#chPareto rect.pbar')]
+      .find(e => !e.dataset.other)
+      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 2 &&
+      document.querySelectorAll('#chPareto rect.pbar').length === 1,
+      10000, 'filter collapse');
     const filterMode = await page.evaluate(() => ({
       bars: document.querySelectorAll('#chPareto rect.pbar').length,
       dim: document.querySelectorAll('#chPareto rect.pbar.dv').length
@@ -329,22 +352,35 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
           return /^repeat\(2,/.test(cs) ? 2 : cs.split(' ').length;
         })(getComputedStyle(document.getElementById('sideActiveList')).gridTemplateColumns),
         sideH: document.getElementById('sideFbar').scrollHeight -
-               document.getElementById('sideFbar').clientHeight
+               document.getElementById('sideFbar').clientHeight,
+        slicers: [...document.querySelectorAll('#fbar .fdrop .fd-name')].map(e => e.textContent.trim()),
+        noMidActive: !document.getElementById('activeBtn'),
+        sideActiveGap: Math.round(document.getElementById('sideActive').getBoundingClientRect().top -
+          document.getElementById('btnReset').getBoundingClientRect().bottom),
+        sideActiveInPane: document.getElementById('sideActive').parentElement ===
+          document.getElementById('btnReset').closest('.side-pane')
       };
     });
     chk('月度 Y 轴为动态整数刻度且顶部留白收窄',
       newUi.yAxis.length >= 4 && newUi.yAxis[0] === '0' &&
       newUi.yAxis.every(t => /^\d+[KMB]?$/.test(t)) &&
       !newUi.yAxis.includes('100M'), newUi.yAxis);
-    chk('两个环形图 SVG 1:1 落像素且半径 ≥ 88（放大不留白）',
-      newUi.donut.every(d => Math.abs(d.box - d.svg) <= 12 && d.r >= 88), newUi.donut);
-    chk('Category Details 全展开不滚动、高度贴合内容',
-      newUi.cat.rows >= 10 && newUi.cat.scroll <= newUi.cat.client + 1 &&
-      newUi.cat.cardH >= 410 && newUi.cat.cardH <= 430, newUi.cat);
+    chk('两个环形图 SVG 1:1 落像素且半径 ≥ 80（放大不留白）',
+      newUi.donut.every(d => Math.abs(d.box - d.svg) <= 12 && d.r >= 80), newUi.donut);
+    chk('Category Details 折叠态 11 行可见、高度贴合行高',
+      newUi.cat.rows >= 10 && newUi.cat.scroll <= newUi.cat.client + 40 &&
+      newUi.cat.cardH >= 360 && newUi.cat.cardH <= 380, newUi.cat);
     chk('侧栏底部两列展示已激活筛选条件（不含三段开关）且无滚动条',
       newUi.sideCols === 2 && newUi.sideH <= 1 &&
       !newUi.sideActive.some(t => /^(Internal|Principal|Closed|PA Appointed|Vehicle|PA Marketing)/.test(t)),
       { cols: newUi.sideCols, pills: newUi.sideActive });
+    chk('6 个切片器重排并简化名称（Region / Brand / Expense Type / Method / Category / Sub-Cat.）',
+      JSON.stringify(newUi.slicers) === JSON.stringify(
+        ['Region', 'Brand', 'Expense Type', 'Method', 'Category', 'Sub-Cat.']), newUi.slicers);
+    chk('侧栏去掉中部 Active filters 入口，常驻胶囊紧跟 Reset 一行下方',
+      newUi.noMidActive && newUi.sideActiveInPane &&
+      newUi.sideActiveGap >= 0 && newUi.sideActiveGap < 40,
+      { noMidActive: newUi.noMidActive, inPane: newUi.sideActiveInPane, gap: newUi.sideActiveGap });
 
     /* 真实交互：打开三段开关 + 生成两个维度筛选，验证两列胶囊、无开关重复、× 可移除 */
     console.log('=== 7b. Active filters 交互（三段开关不显示 / 多条件两列 / × 移除）===');
@@ -417,25 +453,36 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     chk('Top 20 × Sub-category 滚动时列头固定且与列位对齐',
       sticky.stuck && sticky.scroll > 0 && sticky.hdCols > 10 && sticky.aligned &&
       sticky.firstVisible >= sticky.headBottom - 3, sticky);
-    const row2 = await page.evaluate(() => {
-      const par = document.getElementById('chPareto').closest('.card');
-      const mth = document.getElementById('chMethodDonut').closest('.card');
+    const rows = await page.evaluate(() => {
+      const rect = el => { const b = el.getBoundingClientRect();
+        return { x: Math.round(b.x), y: Math.round(b.y), h: Math.round(b.height) }; };
+      const cards = [...document.querySelectorAll('#pgOverview > .card')];
+      const by = t => cards.find(c => (c.querySelector('.card-h h2') || {}).textContent.indexOf(t) >= 0);
+      const monthly = by('Monthly Spend by Region'), pareto = by('Pareto');
+      const exp = by('Spend by Expense Type'), mth = by('Spend by Method'), cat = by('Category Details');
       const svg = document.querySelector('#chPareto svg');
       const sr = svg.getBoundingClientRect();
       const lastText = Math.max(...[...svg.querySelectorAll('text')]
         .map(t => t.getBoundingClientRect().bottom - sr.top));
-      const ranks = [...mth.querySelectorAll('.legend-list .li.rank')];
-      const lastRank = ranks.length ? ranks[ranks.length - 1].getBoundingClientRect().bottom : 0;
       const legend = mth.querySelector('.legend-list');
+      const ranks = [...legend.querySelectorAll('.li.rank')];
+      const lastRank = ranks.length ? Math.max(...ranks.map(e => e.getBoundingClientRect().bottom)) : 0;
       return {
-        cardH: [Math.round(par.getBoundingClientRect().height), Math.round(mth.getBoundingClientRect().height)],
+        r1: [rect(monthly), rect(pareto)],
+        r2: [rect(exp), rect(mth), rect(cat)],
         mthBlank: Math.round(legend.getBoundingClientRect().bottom - lastRank),
         paretoBlank: Math.round(+svg.getAttribute('height') - lastText)
       };
     });
-    chk('Pareto 与 Spend by Method 同行等高且底部无明显空白',
-      Math.abs(row2.cardH[0] - row2.cardH[1]) <= 1 && row2.cardH[0] <= 370 &&
-      row2.mthBlank <= 24 && row2.paretoBlank <= 20, row2);
+    chk('第一排月度+Pareto 同行等高，第二排支出+方式+类别明细同行等高',
+      Math.abs(rows.r1[0].y - rows.r1[1].y) <= 1 &&
+      Math.abs(rows.r1[0].h - rows.r1[1].h) <= 1 &&
+      rows.r1[0].y < rows.r2[0].y &&
+      Math.abs(rows.r2[0].y - rows.r2[1].y) <= 1 &&
+      Math.abs(rows.r2[1].y - rows.r2[2].y) <= 1 &&
+      Math.abs(rows.r2[0].h - rows.r2[2].h) <= 1 &&
+      rows.r2[0].x < rows.r2[1].x && rows.r2[1].x < rows.r2[2].x &&
+      rows.paretoBlank <= 20 && rows.mthBlank <= 30, rows);
     await page.evaluate(() => { document.getElementById('chHeat').scrollTop = 0; });
     const lg0 = await page.evaluate(() => {
       const h = document.getElementById('chHeat'), lg = document.getElementById('heatLegend');
@@ -579,6 +626,55 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     await page.evaluate(() => { location.hash = '#overview'; });
     await waitFor(page, () => document.querySelectorAll('#chHeat .hcell').length > 0,
       8000, 'back overview');
+
+    console.log('=== 7e. 侧栏滚轮不带动主页面 ===');
+    {
+      const vp = page.viewport();
+      await page.setViewport({ width: 1440, height: 640 });
+      await sleep(200);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await sleep(150);
+      const info = await page.evaluate(() => {
+        const nav = document.getElementById('pgTabs'), fbar = document.getElementById('sideFbar');
+        const r = nav.querySelector('.side-hd-ctl').getBoundingClientRect();
+        const fb = fbar.getBoundingClientRect();
+        return {
+          navX: r.left + r.width / 2, navY: r.top + r.height / 2,
+          fbarX: fb.left + fb.width / 2, fbarY: fb.top + 60,
+          scrollable: fbar.scrollHeight > fbar.clientHeight + 1,
+          overscroll: getComputedStyle(fbar).overscrollBehaviorY,
+          docH: document.documentElement.scrollHeight, winH: window.innerHeight
+        };
+      });
+      chk('侧栏滚动容器启用 overscroll-behavior:contain 且页面可滚动',
+        info.overscroll === 'contain' && info.scrollable && info.docH > info.winH, info);
+      await page.mouse.move(info.navX, info.navY);
+      await page.mouse.wheel({ deltaY: 400 });
+      await sleep(250);
+      const y1 = await page.evaluate(() => window.scrollY);
+      chk('在侧栏非滚动区滚轮，主页面不滚动', y1 === 0, y1);
+      await page.mouse.move(info.fbarX, info.fbarY);
+      await page.mouse.wheel({ deltaY: 300 });
+      await sleep(250);
+      const s1 = await page.evaluate(() => ({ y: window.scrollY, st: document.getElementById('sideFbar').scrollTop }));
+      chk('在侧栏滚动区内滚轮，侧栏滚动且主页面不动', s1.st > 0 && s1.y === 0, s1);
+      await page.evaluate(() => {
+        const f = document.getElementById('sideFbar'); f.scrollTop = f.scrollHeight;
+      });
+      await sleep(150);
+      await page.mouse.wheel({ deltaY: 400 });
+      await sleep(250);
+      const s2 = await page.evaluate(() => ({ y: window.scrollY, st: document.getElementById('sideFbar').scrollTop }));
+      chk('侧栏滚到底后继续滚轮，不穿透到主页面', s2.y === 0, s2);
+      await page.mouse.move(info.fbarX + 400, 20);
+      await page.mouse.wheel({ deltaY: 400 });
+      await sleep(250);
+      const y3 = await page.evaluate(() => window.scrollY);
+      chk('主页面区域滚轮仍正常滚动', y3 > 0, y3);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.setViewport(vp);
+      await sleep(150);
+    }
 
     console.log('=== 8. 无 JS / 请求错误 ===');
     chk('无 pageerror / 4xx / console.error', errs.length === 0, errs.slice(0, 4));

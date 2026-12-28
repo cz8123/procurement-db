@@ -281,8 +281,8 @@ async function waitFor(pg, fn, timeout, label) {
       cd.first.indexOf(fmtI(d0.n)) > 0,
       [cd.first, d0.dept, d0.sup, d0.n]);
     chk('类别明细是七列两层表',
-      cd.heads.length === 7 && cd.heads[0] === 'Business Category' &&
-      cd.heads[1] === 'Business Sub-category', cd.heads);
+      cd.heads.length === 7 && cd.heads[0] === 'Category' &&
+      cd.heads[1] === 'Sub-Cat.', cd.heads);
     chk('条形宽度随金额递减',
       cd.bars.every((w, i) => i === 0 || w <= cd.bars[i - 1] + 0.01), cd.bars.slice(0, 5));
     await page.evaluate(() => document.querySelector('#chCat .cd-tog[data-dept]').click());
@@ -380,7 +380,7 @@ async function waitFor(pg, fn, timeout, label) {
     chk('明细 CSV 带 UTF-8 BOM', JSON.stringify(head3) === '[239,187,191]', head3);
     const expHead = csv1.split('\r\n')[0].split(',');
     chk('Overview 导出 CSV 表头 = 当前页面字段（含日期/品牌/公司/豁免理由/非豁免理由/PRPO金额/PO Paid，无 Department / Sub-Category）',
-      ['No.', 'Date', 'Company', 'Brand', 'Business Category', 'Business Sub-category',
+      ['No.', 'Date', 'Company', 'Brand', 'Category', 'Sub-Cat.',
        'Internal', 'Principal', 'Closed', 'PA Appointed', 'Vehicle', 'PA Marketing',
        'Exemption Reason', 'Single Source Reason', 'PRPO Amount (RMB)', 'PO Paid (RMB)'].every(h => expHead.includes(h)) &&
       !expHead.includes('Department') && !expHead.includes('Sub-Category'),
@@ -428,8 +428,8 @@ async function waitFor(pg, fn, timeout, label) {
     });
     chk('离线 Detail 14 列：去掉 Internal Purchase，保险类别后加市场活动类型',
       dtOff.length === 14 && dtOff[1].indexOf('City') === 0 &&
-      dtOff[3].indexOf('Business Category') === 0 && dtOff[4].indexOf('Business Sub-category') === 0 &&
-      dtOff[5].indexOf('Insurance Category') === 0 && dtOff[6].indexOf('Marketing Activity Type') === 0 &&
+      dtOff[3].indexOf('Category') === 0 && dtOff[4].indexOf('Sub-Cat.') === 0 &&
+      dtOff[5].indexOf('Insurance Cat.') === 0 && dtOff[6].indexOf('Marketing Type') === 0 &&
       dtOff[7].indexOf('Supplier') === 0 && dtOff[8].indexOf('Method') === 0 &&
       dtOff[9].indexOf('Reason') === 0 && dtOff[10].indexOf('Note') === 0 &&
       dtOff[11].indexOf('Date') === 0 && dtOff[12].indexOf('PRPO Amount') === 0 &&

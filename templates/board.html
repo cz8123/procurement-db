@@ -63,10 +63,6 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       <div class="fbar-in" id="fbar"></div>
     </div>
 
-    <button type="button" class="side-drop-btn" id="activeBtn" title="View active filters">
-      Active filters <span class="side-badge" id="activeCnt">0</span>
-    </button>
-
     <!-- 各页面专属三段开关与操作：按当前页显隐，节点与事件绑定完全保留 -->
     <div class="side-pane" data-pane="overview">
       <div class="fbar-capsule" id="fbarCapsule"></div>
@@ -295,7 +291,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
   <section class="card g6">
     <div class="card-h">
-      <h2 id="pTitle">Business Category Spend (Pareto)</h2>
+      <h2 id="pTitle">Category Spend (Pareto)</h2>
       <div class="card-tools">
                 <button type="button" class="v-ico v-back" data-clear="category" data-drill="up" hidden aria-label="Drill up" title="Drill up">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
@@ -320,16 +316,20 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
   <section class="card g12" id="heatCard">
     <div class="card-h">
-      <h2 id="heatTitle">Top 10 Suppliers × Business Category</h2>
+      <h2 id="heatTitle">Top 10 Suppliers × Category</h2>
       <div class="card-tools">
         <select id="heatN" class="mini-sel" aria-label="Number of top suppliers" title="Select top suppliers">
           <option value="5">Top 5</option><option value="10" selected>Top 10</option>
           <option value="15">Top 15</option><option value="20">Top 20</option>
         </select>
         <select id="heatDim" class="mini-sel" aria-label="Column dimension" title="Switch column dimension">
-          <option value="cat" selected>Business Category</option>
-          <option value="sub">Business Sub-category</option>
+          <option value="cat" selected>Category</option>
+          <option value="sub">Sub-Cat.</option>
         </select>
+        <button type="button" class="v-ico v-back" data-clear="heat" data-drill="up" hidden aria-label="Drill up" title="Drill up">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
+             aria-hidden="true"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg></button>
         <button type="button" class="v-ico v-flt" data-flt="heat" aria-label="Filters affecting this visual" title="Filters affecting this visual">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
              stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"
@@ -488,7 +488,7 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
         <div class="geo-legend" id="geoLegend"></div>
       </div>
       <div class="geo-yoy">
-        <div class="geo-yoy-h"><h3>Business Category Amount YoY Variance</h3><span id="geoYoyNote"></span></div>
+        <div class="geo-yoy-h"><h3>Category Amount YoY Variance</h3><span id="geoYoyNote"></span></div>
         <div class="geo-tbl-wrap">
           <table class="geo-tbl" id="geoTbl"><thead></thead><tbody></tbody></table>
         </div>

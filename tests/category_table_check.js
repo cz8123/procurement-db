@@ -56,9 +56,9 @@ const money = s => Number(String(s).replace(/[^0-9.-]/g, '')) || 0;
       s0.page === 'category' && s0.tabs.length === 5 && s0.labels[1] === 'Company' &&
       s0.labels[3] === 'Category' && s0.topFyHidden && s0.fy, s0);
     chk('By Category 9 列（去掉 Internal/Manufacturer，保险类别后加市场活动类型），Supplier 在 Insurance 前',
-      s0.heads.length === 9 && s0.heads[0] === 'Business Category' &&
-      s0.heads[1] === 'Business Sub-category' && s0.heads[2] === 'Supplier' &&
-      s0.heads[3] === 'Insurance Category' && s0.heads[4] === 'Marketing Activity Type' &&
+      s0.heads.length === 9 && s0.heads[0] === 'Category' &&
+      s0.heads[1] === 'Sub-Cat.' && s0.heads[2] === 'Supplier' &&
+      s0.heads[3] === 'Insurance Cat.' && s0.heads[4] === 'Marketing Type' &&
       s0.heads[5] === 'Note' && s0.heads[6] === 'Date' &&
       /^PRPO Amount/.test(s0.heads[7]) && /^PO Paid/.test(s0.heads[8]), s0.heads);
     chk('一级分组=业务类别，数量与 meta 一致、按金额降序；隐藏页不渲染',
@@ -212,9 +212,9 @@ const money = s => Number(String(s).replace(/[^0-9.-]/g, '')) || 0;
                meta: document.getElementById('catMeta').textContent.trim() };
     });
     chk('By Category Export View 导出当前可见行 CSV（Supplier 在 Insurance 前，含市场活动类型，9 列）',
-      csv.header.length === 9 && csv.header[0] === 'Business Category' &&
-      csv.header[2] === 'Supplier' && csv.header[3] === 'Insurance Category' &&
-      csv.header[4] === 'Marketing Activity Type' && csv.header[5] === 'Note' &&
+      csv.header.length === 9 && csv.header[0] === 'Category' &&
+      csv.header[2] === 'Supplier' && csv.header[3] === 'Insurance Cat.' &&
+      csv.header[4] === 'Marketing Type' && csv.header[5] === 'Note' &&
       csv.header[6] === 'Date' && csv.header[7] === 'PRPO Amount (RMB)' &&
       csv.n === csv.vis + 1 &&
       csv.vis < Number((csv.meta.match(/·\s*([\d,]+)\s*orders/) || [0, '0'])[1].replace(/,/g, '')), csv);

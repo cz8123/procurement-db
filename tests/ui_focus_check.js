@@ -151,7 +151,7 @@ async function waitFor(pg, fn, timeout, label) {
         inShadow: !!chips.closest('.side-shadow'),
         chipsInline: chips.offsetParent !== null,
         chipsN: document.querySelectorAll('#chips .chip').length,
-        activeCnt: document.getElementById('activeCnt').textContent.trim(),
+        activeCnt: document.getElementById('sideActiveCnt').textContent.trim(),
         fbarH: Math.round(fb.height),
         fbarNoScroll: document.getElementById('sideFbar').scrollHeight <=
           document.getElementById('sideFbar').clientHeight + 1,
@@ -172,15 +172,15 @@ async function waitFor(pg, fn, timeout, label) {
     chk('各图表 top 不变（点图时页面不动）',
       p0.monthly === p1.monthly && p0.donut === p1.donut && p0.heat === p1.heat, [p0, p1]);
     chk('Active filters 计数同步变化', p1.activeCnt !== p0.activeCnt, [p0.activeCnt, p1.activeCnt]);
-    await page.click('#activeBtn');
-    await waitFor(page, () => !!document.querySelector('#slicerPopBody #chips .chip'), 6000, 'active drawer');
     const d1 = await page.evaluate(() => {
-      const c = document.querySelector('#slicerPopBody #chips');
-      return { w: Math.round(c.getBoundingClientRect().width),
-               drawerW: Math.round(document.getElementById('slicerPopBody').clientWidth) };
+      const sa = document.getElementById('sideActive'), rs = document.getElementById('btnReset');
+      return { noMidBtn: !document.getElementById('activeBtn'),
+               inPane: sa.parentElement === rs.closest('.side-pane'),
+               gap: Math.round(sa.getBoundingClientRect().top - rs.getBoundingClientRect().bottom),
+               chips: document.querySelectorAll('#sideActiveList .chip').length };
     });
-    chk('已选条件在右侧抽屉通栏显示', d1.w > 200 && d1.w <= d1.drawerW, d1);
-    await page.keyboard.press('Escape');
+    chk('已选条件只在 Reset 下方的常驻胶囊显示（无中部入口）',
+      d1.noMidBtn && d1.inPane && d1.gap >= 0 && d1.gap < 40 && d1.chips > 0, d1);
     await page.evaluate(() => document.querySelector('#chips .chip button').click());
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === 0, 8000, 'chip off');
     await sleep(600);

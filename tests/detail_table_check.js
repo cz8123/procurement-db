@@ -69,10 +69,10 @@ async function expandDtLevels(page) {
       width: Math.round(th.getBoundingClientRect().width)
     })));
     console.log('    ' + JSON.stringify(head.map(h => [h.text, h.width])));
-    chk('十四列：去掉 Category/Sub-Category 与 Internal Purchase，保险类别后加市场活动类型',
-      head.length === 14 &&
-      ['Region', 'City', 'Company', 'Business Category', 'Business Sub-category',
-       'Insurance Category', 'Marketing Activity Type', 'Supplier', 'Method', 'Reason',
+    chk('十二列：去掉 Method/Reason（及旧 Category/Sub-Category 与 Internal Purchase），保险类别后加市场活动类型',
+      head.length === 12 &&
+      ['Region', 'City', 'Company', 'Category', 'Sub-Cat.',
+       'Insurance Cat.', 'Marketing Type', 'Supplier',
        'Note', 'Date', 'PRPO Amount (RMB)', 'PO Paid (RMB)']
         .every((t, i) => head[i].text.indexOf(t) === 0), head);
     /* 日期列：ISO 文本（此刻表格默认全折叠，直接查 API 更干净） */
@@ -130,12 +130,12 @@ async function expandDtLevels(page) {
     const clipped = await page.evaluate(() =>
       [...document.querySelectorAll('#dtTbl thead .dt-sort')]
         .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent.trim()));
-    chk('14 个表头在视口下全部完整（无省略号截断）', clipped.length === 0, clipped);
+    chk('12 个表头在视口下全部完整（无省略号截断）', clipped.length === 0, clipped);
     chk('每个表头都有排序与筛选入口', head.every(h => h.sort && h.funnel), head);
     /* 11-26：筛选入口从一枚淡到看不见的 ▾ 字形换成 18px 描边方块 + 矢量漏斗 */
     chk('筛选入口是 18px 描边按钮 + 矢量漏斗图标', await page.evaluate(() => {
       const a = [...document.querySelectorAll('#dtTbl thead .dt-funnel')];
-      return a.length === 14 && a.every(b => {
+      return a.length === 12 && a.every(b => {
         const r = b.getBoundingClientRect();
         return !!b.querySelector('svg') && Math.round(r.width) === 18 &&
           Math.round(r.height) === 18 && b.textContent.trim() === '';
@@ -149,8 +149,8 @@ async function expandDtLevels(page) {
     console.log('    ' + JSON.stringify(shown) + ' api total=' + base.total);
     chk('行数与 API 一致', metaNum(shown.meta) === base.total, shown);
     chk('合计 = 筛选全集（不是当前页）',
-      Math.abs(num(shown.footCells[12]) - base.sums.amount) < 0.05 &&
-      Math.abs(num(shown.footCells[13]) - base.sums.paid) < 0.05,
+      Math.abs(num(shown.footCells[10]) - base.sums.amount) < 0.05 &&
+      Math.abs(num(shown.footCells[11]) - base.sums.paid) < 0.05,
       { foot: shown.footCells, sums: base.sums });
 
     console.log('=== 1b. 五级树默认全折叠 ===');
@@ -288,15 +288,15 @@ async function expandDtLevels(page) {
         children: kids.length,
         subOrders: Number((sb.querySelector('.dt-gn').textContent || '').replace(/[^\d]/g, '')),
         subAmount: parseMoney(sb.children[6].textContent),
-        sum: kids.reduce((a, tr) => a + parseMoney(tr.children[12].textContent), 0),
+        sum: kids.reduce((a, tr) => a + parseMoney(tr.children[10].textContent), 0),
         tdCount: c0.length,
         blankFirst5: kids.every(tr => [...tr.children].slice(0, 5).every(td => td.textContent.trim() === ''))
       };
     });
-    chk('展开业务子类别出明细行，条数=子类别单数、金额合计=子类别行、14 列且前 5 列留空',
+    chk('展开业务子类别出明细行，条数=子类别单数、金额合计=子类别行、12 列且前 5 列留空',
       lvl6.glyph === '−' && lvl6.children === lvl6.subOrders &&
       Math.abs(lvl6.sum - lvl6.subAmount) < 0.05 &&
-      lvl6.tdCount === 14 && lvl6.blankFirst5, lvl6);
+      lvl6.tdCount === 12 && lvl6.blankFirst5, lvl6);
 
     await page.click('#dtTbl tr.dt-subcat .dt-toggle');
     await sleep(120);
@@ -388,7 +388,7 @@ async function expandDtLevels(page) {
       };
     });
     console.log('    ' + JSON.stringify(noteCell));
-    chk('明细行有说明列（第 11 列，Reason 与 Date 之间）', !!noteCell && noteCell.idx === 10, noteCell);
+    chk('明细行有说明列（第 9 列，Supplier 与 Date 之间）', !!noteCell && noteCell.idx === 8, noteCell);
     chk('说明单行 + 省略号（不会被长文本撑开）', !!noteCell &&
       noteCell.ellipsis === 'ellipsis' && noteCell.nowrap === 'nowrap', noteCell);
     chk('data-tip 给全文（长于可见文字）', !!noteCell &&
@@ -490,7 +490,7 @@ async function expandDtLevels(page) {
       ok: !!document.querySelector('#dtPop [data-act=ok]')
     }));
     chk('业务类别列头有 Excel 取值面板（可勾选，不是只搜索）',
-      subPop.n > 0 && /Business Category.*清除筛选器/.test(subPop.head) && subPop.ok, subPop);
+      subPop.n > 0 && /Category.*清除筛选器/.test(subPop.head) && subPop.ok, subPop);
     await page.click('#dtMeta');
     await sleep(200);
     await page.click('#dtTbl thead .dt-funnel[data-col="region"]');
@@ -608,7 +608,7 @@ async function expandDtLevels(page) {
     await page.click('#dtTbl tr.dt-subcat .dt-toggle');
     await waitFor(page, () => document.querySelectorAll('#dtTbl tr.dt-child').length > 0, 8000, 'range rows');
     chk('筛选后明细金额均 ≥ 下限', await page.evaluate(() =>
-      [...document.querySelectorAll('#dtTbl tr.dt-child td:nth-child(14)')]
+      [...document.querySelectorAll('#dtTbl tr.dt-child td:nth-child(11)')]
         .every(e => Number(String(e.textContent).replace(/[^\d.-]/g, '')) >= 1000000)));
     await page.click('#dtReset');
     await waitFor(page, t => Number(document.getElementById('dtMeta').textContent.split(' ')[0].replace(/,/g, '')) === t,
@@ -822,7 +822,7 @@ async function expandDtLevels(page) {
       const r = await fetch('/api/board/detail?sort=region&dir=asc'); return (await r.json()).regionTotals[0].amount;
     });
     await page.click('#curSeg button[data-cur="RM"]');
-    await waitFor(page, () => document.querySelector('#dtTbl thead th:nth-child(13)').textContent.indexOf('(RM)') >= 0,
+    await waitFor(page, () => document.querySelector('#dtTbl thead th:nth-child(11)').textContent.indexOf('(RM)') >= 0,
       8000, 'currency RM');
     const rmFirst = await page.evaluate(async () => {
       const r = await fetch('/api/board/detail?sort=region&dir=asc&cur=RM'); return (await r.json()).regionTotals[0].amount;
@@ -956,10 +956,10 @@ async function expandDtLevels(page) {
     chk('By Supplier 9 列（去掉 Internal/Manufacturer，保险类别后加市场活动类型），Supplier 在最左',
       supInfo.heads.length === 9 &&
       supInfo.heads[0] === 'Supplier' &&
-      supInfo.heads[1] === 'Business Category' &&
-      supInfo.heads[2] === 'Business Sub-category' &&
-      supInfo.heads[3] === 'Insurance Category' &&
-      supInfo.heads[4] === 'Marketing Activity Type' &&
+      supInfo.heads[1] === 'Category' &&
+      supInfo.heads[2] === 'Sub-Cat.' &&
+      supInfo.heads[3] === 'Insurance Cat.' &&
+      supInfo.heads[4] === 'Marketing Type' &&
       supInfo.heads[5] === 'Note' && supInfo.heads[6] === 'Date' &&
       /^PRPO Amount/.test(supInfo.heads[7]) && /^PO Paid/.test(supInfo.heads[8]),
       supInfo.heads);
@@ -1129,7 +1129,7 @@ async function expandDtLevels(page) {
         catBtnL: btnL(cat), subBtnL: btnL(sub)
       };
     });
-    chk('展开位置对齐列：类别/子类别 + 分别在 Business Category/Sub-category 列内',
+    chk('展开位置对齐列：类别/子类别 + 分别在 Category/Sub-Cat. 列内',
       supAlign.catIdx === 1 && supAlign.subIdx === 2 &&
       supAlign.catBtnL >= supAlign.catCol.left - 1 && supAlign.catBtnL < supAlign.catCol.right &&
       supAlign.subBtnL >= supAlign.subCol.left - 1 && supAlign.subBtnL < supAlign.subCol.right,
@@ -1216,7 +1216,7 @@ async function expandDtLevels(page) {
                firstTxt: items.length ? items[0].querySelector('span').textContent.trim() : '' };
     });
     chk('By Supplier 表头漏斗打开 Excel 取值面板（业务类别候选值来自当前明细）',
-      supPopInfo.open && /Business Category.*清除筛选器/.test(supPopInfo.head) && supPopInfo.n > 1 && supPopInfo.firstVal, supPopInfo);
+      supPopInfo.open && /Category.*清除筛选器/.test(supPopInfo.head) && supPopInfo.n > 1 && supPopInfo.firstVal, supPopInfo);
 
     await page.evaluate(() => {
       const pop = document.getElementById('supPop');
@@ -1343,11 +1343,11 @@ async function expandDtLevels(page) {
       return { header: rows[0], n: rows.length, metaN, vis,
                first: rows[1] ? rows[1].slice(0, 4) : [] };
     });
-    chk('Detail 表 Export View 导出当前可见行 CSV（14 列、行数=可见行、含市场活动类型）',
-      dtCsv.header.length === 14 && dtCsv.header[0] === 'Region' &&
-      dtCsv.header[1] === 'City' && dtCsv.header[6] === 'Marketing Activity Type' &&
-      dtCsv.header[7] === 'Supplier' &&
-      /^PRPO Amount/.test(dtCsv.header[12]) && /^PO Paid/.test(dtCsv.header[13]) &&
+    chk('Detail 表 Export View 导出当前可见行 CSV（12 列、行数=可见行、含市场活动类型、无 Method/Reason）',
+      dtCsv.header.length === 12 && dtCsv.header[0] === 'Region' &&
+      dtCsv.header[1] === 'City' && dtCsv.header[6] === 'Marketing Type' &&
+      dtCsv.header[7] === 'Supplier' && dtCsv.header[8] === 'Note' &&
+      /^PRPO Amount/.test(dtCsv.header[10]) && /^PO Paid/.test(dtCsv.header[11]) &&
       dtCsv.n === dtCsv.vis + 1 && dtCsv.vis < dtCsv.metaN &&
       dtCsv.first[0].length > 0, dtCsv);
 
@@ -1385,8 +1385,8 @@ async function expandDtLevels(page) {
     });
     chk('By Supplier Export View 导出当前可见行 CSV（9 列、行数=可见行、按供应商金额降序）',
       supCsv.header.length === 9 && supCsv.header[0] === 'Supplier' &&
-      supCsv.header[1] === 'Business Category' && supCsv.header[2] === 'Business Sub-category' &&
-      supCsv.header[3] === 'Insurance Category' && supCsv.header[4] === 'Marketing Activity Type' &&
+      supCsv.header[1] === 'Category' && supCsv.header[2] === 'Sub-Cat.' &&
+      supCsv.header[3] === 'Insurance Cat.' && supCsv.header[4] === 'Marketing Type' &&
       supCsv.header[5] === 'Note' &&
       /^PRPO Amount/.test(supCsv.header[7]) && supCsv.n === supCsv.vis + 1 &&
       supCsv.vis < supCsv.orders &&

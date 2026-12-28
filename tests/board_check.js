@@ -191,17 +191,45 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await page.select('#heatDim', 'sub');
     await waitFor(page, n => document.querySelectorAll('#chHeat .hcell').length === n,
       9000, 'heat sub', h5sub.cols.length * h5sub.rows.length);
-    chk('切换为 Business Sub-category → 列= API dim=sub、标题同步',
-      await page.evaluate(() => /Business Sub-category/.test(document.getElementById('heatTitle').textContent)) &&
+    chk('切换为 Sub-Cat. → 列= API dim=sub、标题同步',
+      await page.evaluate(() => /Sub-Cat\./.test(document.getElementById('heatTitle').textContent)) &&
       await count('#chHeat .hcell') === h5sub.cols.length * h5sub.rows.length,
       [await count('#chHeat .hcell'), h5sub.cols.length]);
     await page.select('#heatDim', 'cat');
     await page.select('#heatN', '10');
     await waitFor(page, n => document.querySelectorAll('#chHeat .hcell').length === n,
       9000, 'heat back 10', heat10);
-    chk('切回 Top 10 / Business Category → 恢复默认格数与标题',
+    chk('切回 Top 10 / Category → 恢复默认格数与标题',
       await count('#chHeat .hcell') === heat10 &&
-      /^Top 10 Suppliers × Business Category$/.test(await num('#heatTitle')));
+      /^Top 10 Suppliers × Category$/.test(await num('#heatTitle')));
+    /* 点击热力图类别表头 → 直接下钻到该类别的 Sub-Cat. 列，上钻回全量 */
+    const hHeadCat = await page.$eval('#chHeat .hcol-hit', e => e.dataset.cat);
+    await page.evaluate(() => document.querySelector('#chHeat .hcol-hit')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await waitFor(page, cat => document.getElementById('heatDim').value === 'sub' &&
+      /Sub-Cat\./.test(document.getElementById('heatTitle').textContent) &&
+      [...document.querySelectorAll('#chHeat .heat-body .hcell')]
+        .some(e => e.dataset.cat && e.dataset.cat !== cat),
+      9000, 'heat header drill', hHeadCat);
+    const hd = await page.evaluate(() => ({
+      title: document.getElementById('heatTitle').textContent.trim(),
+      back: !document.querySelector('#heatCard .v-back').hidden,
+      chips: [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()),
+      cols: [...document.querySelectorAll('#chHeat .heat-body .hcell')]
+        .map(e => e.dataset.cat).filter((v, i, a) => a.indexOf(v) === i)
+    }));
+    chk('点热力图表头类别 → 下钻 Sub-Cat. 列并带出 Category chip',
+      hd.back && hd.title.indexOf(hHeadCat) >= 0 &&
+      hd.chips.length === 1 && /^Category/.test(hd.chips[0]) &&
+      hd.cols.length > 0 && hd.cols.length <= 24, hd);
+    await page.click('#heatCard .v-back');
+    await waitFor(page, () => document.getElementById('heatDim').value === 'cat' &&
+      /^Top 10 Suppliers × Category$/.test(document.getElementById('heatTitle').textContent) &&
+      document.querySelectorAll('#chips .chip').length === BASE_CHIPS,
+      9000, 'heat header drill up');
+    chk('热力图上钻回全量 Category 列、0 chip、上钻按钮隐藏',
+      await page.evaluate(() => document.querySelector('#heatCard .v-back').hidden &&
+        document.querySelectorAll('#chHeat .hcol-hit').length > 0));
     chk('已移除 Top 10 Suppliers 图（热力图仍在）',
       (await page.$('#topCard')) === null && (await page.$('#chTop')) === null &&
       await count('#chHeat .hcell') > 0);
@@ -351,7 +379,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
       [...document.querySelectorAll('#chips .chip')].map(e => e.textContent.trim()));
     const mdAfter = await num('.kpi[data-k=amount] .k-val');
     chk('点理由 → Method + Exemption Reason 两个 chip',
-      reasonChips.some(c => /Procurement Method/.test(c) && /SS-Exempt/.test(c)) &&
+      reasonChips.some(c => /^Method/.test(c) && /SS-Exempt/.test(c)) &&
       reasonChips.some(c => /Exemption Reason/.test(c) && /Frame Contract/.test(c)), reasonChips);
     chk('点理由 → 金额收窄到该理由', mdAfter !== Number(mdBefore.replace(/[^\d.]/g, '')),
       { before: mdBefore, after: mdAfter });
@@ -383,7 +411,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     /* 非单一来源方式（Quotation）仍走普通交叉筛选 */
     chk('点 Quotation 进入普通筛选', await pickSeg('Quotation'));
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS + 1 &&
-      /Procurement Method/.test(document.querySelector('.chip').textContent), 8000, 'quotation chip');
+      /^Method/.test(document.querySelector('.chip').textContent), 8000, 'quotation chip');
     chk('其它采购方式仍为普通筛选', true);
     await page.click('#btnReset');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS, 6000, 'reset2');
@@ -394,7 +422,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
       const pop = document.getElementById('slicerPop');
       const body = document.querySelector('#slicerPopBody .fpop');
       if (!pop || pop.hidden || !body ||
-          document.getElementById('slicerPopTitle').textContent !== 'Procurement Method') {
+          document.getElementById('slicerPopTitle').textContent !== 'Method') {
         document.querySelector('.fdrop[data-k=method] .fd-btn').click();
       }
     });
@@ -452,7 +480,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const rAmt1 = await num('.kpi[data-k=amount] .k-val');
     chk('勾选理由 → chip 显示聚合名 + 整页金额联动（写原始值才不会 0 行）',
       rChips.some(c => /Exemption Reason/.test(c) && /Frame Contract/.test(c)) &&
-      rChips.some(c => /Procurement Method/.test(c) && /SS-Exempt/.test(c)) &&
+      rChips.some(c => /^Method/.test(c) && /SS-Exempt/.test(c)) &&
       rAmt1 !== rAmt0, { rChips, rAmt0, rAmt1 });
     await waitFor(page, () => /reason/i.test(
       (document.querySelector('.fdrop[data-k=method] .fd-val') || {}).textContent || ''),
@@ -518,16 +546,22 @@ async function waitFor(pg, fn, timeout, label, arg) {
       document.querySelectorAll('.fdrop').length === 6, 9000, 'reason reset');
     chk('Reset 后理由段消失、筛选条仍是 6 个切片器', true);
 
-    console.log('=== 5y. 已移除所有「?」说明弹窗，保留底部 Active filters ===');
-    chk('无「?」说明按钮与说明浮层、底部 Active filters 保留、无 .hint 冗余文案',
-      await page.evaluate(() => document.querySelectorAll('.spec-btn').length === 0 &&
-        !document.getElementById('specPop') && !!document.getElementById('sideActive') &&
-        !document.getElementById('sideActive').hidden && !document.querySelector('.hint')));
+    console.log('=== 5y. 已移除所有「?」说明弹窗与中部 Active filters 入口，只保留 Reset 下方常驻胶囊 ===');
+    chk('无「?」说明按钮与说明浮层、无中部 Active filters 入口、常驻胶囊在 Reset 下方、无 .hint 冗余文案',
+      await page.evaluate(() => {
+        const sa = document.getElementById('sideActive'), rs = document.getElementById('btnReset');
+        return document.querySelectorAll('.spec-btn').length === 0 &&
+          !document.getElementById('specPop') && !document.getElementById('activeBtn') &&
+          !!sa && !sa.hidden && sa.parentElement === rs.closest('.side-pane') &&
+          sa.getBoundingClientRect().top >= rs.getBoundingClientRect().bottom &&
+          sa.getBoundingClientRect().top - rs.getBoundingClientRect().bottom < 40 &&
+          !document.querySelector('.hint');
+      }));
 
     console.log('=== 6. 右侧抽屉中的切片器取值与 chips ===');
     await page.click('.fdrop[data-k=category] .fd-btn');
     await waitFor(page, () => !document.getElementById('slicerPop').hidden &&
-      document.getElementById('slicerPopTitle').textContent === 'Business Category',
+      document.getElementById('slicerPopTitle').textContent === 'Category',
       6000, 'category drawer');
     chk('切片器取值在右侧抽屉展开', await page.evaluate(() =>
       document.getElementById('slicerPopBody').querySelector('.fpop-b label') !== null));
@@ -539,24 +573,22 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('勾选 → 按钮显示取值',
       (await num('.fdrop[data-k=category] .fd-val')) === pickedDept, pickedDept);
     chk('勾选 → 抽屉保持展开', !(await page.$eval('#slicerPop', e => e.hidden)));
-    /* 二级筛选：选中业务类别后，业务子类别 选项只保留该部门下的 */
-    const cat1AllN = await page.evaluate(() =>
-      fetch('/api/board/options').then(r => r.json()).then(d => (d.options.cat1 || []).length));
-    await waitFor(page, n => {
-      const sec = document.querySelector('#slicerPopBody .fsec[data-k=cat1]');
-      return !!sec && sec.querySelectorAll('input').length > 0 &&
-        sec.querySelectorAll('input').length < n;
-    }, 6000, 'cat1 cascade', cat1AllN);
-    const cat1N = await page.$$eval(
-      '#slicerPopBody .fsec[data-k=cat1] input', a => a.length);
-    chk('业务子类别选项随业务类别收窄', cat1N > 0 && cat1N < cat1AllN,
-      [cat1N, cat1AllN]);
+    await page.keyboard.press('Escape');
+    /* 2026-12-28：Sub-Cat. 提升为顶层第 6 个切片器，替换原 Supplier Cat. */
+    chk('6 个切片器顺序/名称（Region/Brand/Expense Type/Method/Category/Sub-Cat.）',
+      await page.evaluate(() => JSON.stringify(
+        [...document.querySelectorAll('#fbar .fdrop .fd-name')].map(e => e.textContent.trim())) ===
+        JSON.stringify(['Region', 'Brand', 'Expense Type', 'Method', 'Category', 'Sub-Cat.'])));
+    await page.click('.fdrop[data-k=cat1] .fd-btn');
+    await waitFor(page, () => !document.getElementById('slicerPop').hidden &&
+      document.getElementById('slicerPopTitle').textContent === 'Sub-Cat.' &&
+      document.querySelectorAll('#slicerPopBody .fpop-b label').length > 10,
+      6000, 'subcat drawer');
+    chk('Sub-Cat. 顶层切片器候选值齐全', await page.evaluate(() =>
+      document.querySelectorAll('#slicerPopBody .fsec[data-k=cat1] .fpop-b label').length > 10));
     await page.keyboard.press('Escape');
     await sleep(150);
-    await page.click('#activeBtn');
-    await waitFor(page, () => !document.getElementById('slicerPop').hidden &&
-      !!document.querySelector('#slicerPopBody #chips .chip'), 6000, 'active drawer');
-    await page.click('#slicerPopBody .chip button');
+    await page.click('#sideActiveList .chip button');
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS &&
       document.querySelector('.kpi[data-k=amount] .k-val').textContent === window.__AMT0,
       8000, 'chip remove');
@@ -639,13 +671,13 @@ async function waitFor(pg, fn, timeout, label, arg) {
       (await page.$$eval('#drawerTbl thead th', a => a.map(e => e.textContent.trim())))
         .indexOf('PO Paid') >= 0);
     const dHeads = await page.$$eval('#drawerTbl thead th', a => a.map(e => e.textContent.trim()));
-    chk('抽屉按公司聚合（表头）', dHeads[0] === 'Company' && dHeads.indexOf('Business Category') >= 0, dHeads);
+    chk('抽屉按公司聚合（表头）', dHeads[0] === 'Company' && dHeads.indexOf('Category') >= 0, dHeads);
     chk('抽屉已去掉 Avg Days', dHeads.indexOf('Avg Days') < 0, dHeads);
     chk('抽屉不显示 PRPO 单号', dHeads.indexOf('PR No.') < 0 &&
       dHeads.indexOf('No.') < 0 && dHeads.indexOf('Date') < 0, dHeads);
     chk('抽屉表头 8 列且去掉 Suppliers', dHeads.length === 8 && dHeads.indexOf('Suppliers') < 0, dHeads);
     chk('抽屉第 3-5 列 = 业务类别/业务子类别/说明（Orders 之前）',
-      dHeads[2] === 'Business Category' && dHeads[3] === 'Business Sub-category' &&
+      dHeads[2] === 'Category' && dHeads[3] === 'Sub-Cat.' &&
       dHeads[4] === 'Description' && dHeads[5] === 'Orders', dHeads);
     const firstRow = await page.$$eval('#drawerTbl > tbody > tr:first-child > td',
       a => a.map(e => e.textContent.trim()));
@@ -785,8 +817,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('首部门是金额最高的部门', cdFirstDept.indexOf(d0.dept) >= 0, cdFirstDept);
     const cdHeads = await page.$$eval('#chCat thead th', a => a.map(e => e.textContent.trim()));
     chk('明细表 7 列且无子类别列',
-      cdHeads.length === 7 && cdHeads[0] === 'Business Category' &&
-      cdHeads[1] === 'Business Sub-category' && cdHeads.indexOf('Sub-Category') < 0, cdHeads);
+      cdHeads.length === 7 && cdHeads[0] === 'Category' &&
+      cdHeads[1] === 'Sub-Cat.' && cdHeads.indexOf('Sub-Category') < 0, cdHeads);
 
     /* 展开第一个部门 → 显示该部门下的业务子类别 */
     await page.evaluate(() => document.querySelector('#chCat .cd-tog[data-dept]').click());
@@ -819,7 +851,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     await waitFor(page, () => document.querySelectorAll('#chips .chip').length === BASE_CHIPS + 1 &&
       document.querySelectorAll('#chCat .cd-row.dv').length > 0,
       10000, 'cat table chip + dim');
-    chk('点业务子类别 行 → chip', /Business Sub-category/.test(await num('.chip') || ''),
+    chk('点业务子类别 行 → chip', /Sub-Cat\./.test(await num('.chip') || ''),
       await num('.chip'));
     chk('突出显示：其余行淡化而非隐藏',
       await count('#chCat .cd-row') === kids.length &&
@@ -1243,7 +1275,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const expHead = dimsAll.lines[0].split(',');
     chk('Overview 导出=当前页面字段（含日期/品牌/公司/豁免理由/非豁免理由/PRPO金额/PO Paid/FC业务类别，无 Department / Sub-Category）',
       dimsAll.s === 200 &&
-      ['No.', 'Date', 'Company', 'Brand', 'Business Category', 'Business Sub-category',
+      ['No.', 'Date', 'Company', 'Brand', 'Category', 'Sub-Cat.',
        'Internal', 'Principal', 'Closed', 'PA Appointed', 'Vehicle', 'PA Marketing',
        'Exemption Reason', 'Single Source Reason', 'PRPO Amount (RMB)', 'PO Paid (RMB)'].every(h => expHead.includes(h)) &&
       !expHead.includes('Department') && !expHead.includes('Sub-Category') &&
@@ -1267,12 +1299,14 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('旧页 /dash/analysis 已重定向', legacy[1] === 302, legacy);
     chk('旧 API /api/dash/* 已下线', legacy[2] === 404, legacy);
 
-    console.log('=== 11. 当前筛选抽屉与侧栏 Active filters ===');
+    console.log('=== 11. 侧栏常驻 Active filters（Reset 下方） ===');
     await page.click('.pg-tab[data-page=overview]');
     await sleep(350);
-    chk('「?」说明按钮与浮层已彻底移除，底部 Active filters 仍在', await page.evaluate(() =>
-      document.querySelectorAll('.spec-btn').length === 0 && !document.getElementById('specPop') &&
-      !!document.getElementById('sideActive') && !document.getElementById('sideActive').hidden));
+    chk('「?」说明按钮与浮层、中部 Active filters 入口已彻底移除，常驻胶囊仍在 Reset 下方',
+      await page.evaluate(() => document.querySelectorAll('.spec-btn').length === 0 &&
+        !document.getElementById('specPop') && !document.getElementById('activeBtn') &&
+        !!document.getElementById('sideActive') && !document.getElementById('sideActive').hidden &&
+        document.getElementById('sideActive').parentElement.dataset.pane === 'overview'));
     await page.click('.fdrop[data-k=category] .fd-btn');
     await waitFor(page, () => !document.getElementById('slicerPop').hidden, 6000, 'cat drawer');
     await page.click('#slicerPopBody .fpop-b label');
@@ -1282,13 +1316,10 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const filteredDept = await page.$eval(
       '#slicerPopBody .fsec[data-k=category] .fpop-b label input', e => e.value);
     await page.keyboard.press('Escape');
-    await page.click('#activeBtn');
-    await waitFor(page, () => !!document.querySelector('#slicerPopBody #chips .chip'), 6000, 'active drawer');
     const spFiltered = await page.evaluate(() =>
-      document.querySelector('#slicerPopBody #chips').textContent || '');
-    chk('Active filters 抽屉显示所选业务类别', spFiltered.indexOf(filteredDept) >= 0,
+      document.getElementById('sideActiveList').textContent || '');
+    chk('侧栏常驻 Active filters 显示所选业务类别', spFiltered.indexOf(filteredDept) >= 0,
       spFiltered.slice(0, 120));
-    await page.keyboard.press('Escape');
     await page.click('#btnReset');
     await sleep(900);
 

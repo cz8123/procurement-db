@@ -168,8 +168,8 @@ function latestSnap() {
         zero: getComputedStyle(document.querySelector('.z-br'), '::after').width
       };
     });
-    chk('表头严格复刻：Business Category / PY / AC ↓ / ΔPY / ΔPY%',
-      tbl.cols.join('|') === 'Business Category|PY|AC ↓|ΔPY|ΔPY%', tbl.cols);
+    chk('表头严格复刻：Category / PY / AC ↓ / ΔPY / ΔPY%',
+      tbl.cols.join('|') === 'Category|PY|AC ↓|ΔPY|ΔPY%', tbl.cols);
     chk('12 个业务类别', tbl.rows.length === 12, tbl.rows.length);
     chk('PY 列是纯数字（右对齐）',
       tbl.rows.filter(r => r.py).length >= 9 && tbl.rows.every(r => !r.py || /^\d+\.\d$/.test(r.py)),
