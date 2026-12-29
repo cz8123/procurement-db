@@ -88,7 +88,7 @@ function chk(name, ok, detail) {
     console.log('=== 5. 首屏请求 == 启动预热 URL ===');
     const stripFy = u => u.replace(/[?&]fy=[^&]*/, '').replace(/[?&]$/, '');
     const got = r.full.map(stripFy).sort();
-    const TRI = 'closed=exclude&cur=RMB&internal=exclude&mkt=exclude&oemp=exclude&pa=exclude&vehicle=exclude';
+    const TRI = 'closed=exclude&cur=RMB&internal=exclude&mkt=exclude&oemp=exclude&pa=include&vehicle=exclude';
     const WARM = [
       '/options',
       '/data?' + TRI,

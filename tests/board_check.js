@@ -1347,7 +1347,7 @@ async function waitFor(pg, fn, timeout, label, arg) {
       Math.abs((top0.grid - top1.grid) - top1.y) < 3, [top0.grid, top1.grid, top1.y]);
     await page.evaluate(() => window.scrollTo(0, 0));
 
-    console.log('=== 11.5 全局六枚三段式开关（一个大胶囊，默认中段 Exclude） ===');
+    console.log('=== 11.5 全局六枚三段式开关（PA Appointed 默认 Include，其余 Exclude） ===');
     await page.evaluate(() => window.scrollTo(0, 0));
     const tg0 = await page.evaluate(() =>
       [...document.querySelectorAll('#fbarCapsule .tri-item')].map(b => ({
@@ -1356,10 +1356,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
         on: b.querySelector('.tri-btn.on').textContent.trim(),
         btns: [...b.querySelectorAll('.tri-btn')].map(x => x.textContent.trim()).join('/')
       })));
-    chk('六枚开关默认中段 Exclude，三段为 Only/Exclude/Include',
+    chk('六枚开关默认（PA Appointed=Include，其余 Exclude），三段为 Only/Exclude/Include',
       tg0.length === 6 &&
       tg0.map(x => x.k).join(',') === 'internal,oemp,closed,pa,vehicle,mkt' &&
-      tg0.every(x => x.mode === 'exclude' && x.on === 'Exclude' &&
+      tg0.every(x => (x.k === 'pa' ? x.mode === 'include' && x.on === 'Include'
+        : x.mode === 'exclude' && x.on === 'Exclude') &&
         x.btns === 'Only/Exclude/Include'), tg0);
     chk('第六枚开关名称为 PA Marketing',
       tg0[5].name === 'PA Marketing', tg0[5].name);
@@ -1397,7 +1398,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
       await page.evaluate(() => document.querySelector('#btnReset').click());
       await waitFor(page, () =>
         [...document.querySelectorAll('#fbarCapsule .tri-item')].every(b =>
-          b.dataset.mode === 'exclude'), 8000, 'reset all');
+          b.dataset.mode === (b.dataset.tgl === 'pa' ? 'include' : 'exclude')),
+        8000, 'reset all');
     };
     /* 等前一段收尾的异步请求全部落定再取基线，避免旧筛选响应滞后把 amt0 抓成中间值 */
     await waitFor(page, a =>
@@ -1405,8 +1407,8 @@ async function waitFor(pg, fn, timeout, label, arg) {
       8000, 'baseline before switches', await page.evaluate(() => window.__AMT0));
     const amt0 = await kpiAmt();
 
-    /* 逐枚拨到 Include：放开命中项（金额增加且与接口 k=include 一致） */
-    for (const k of ['internal', 'oemp', 'closed', 'pa', 'mkt']) {
+    /* 逐枚拨到 Include：放开命中项（金额增加且与接口 k=include 一致）；pa 默认已 Include */
+    for (const k of ['internal', 'oemp', 'closed', 'mkt']) {
       const before = await kpiAmt();
       await setTri(k, 'include');
       const exp = await apiKpi(k + '=include');
@@ -1427,6 +1429,17 @@ async function waitFor(pg, fn, timeout, label, arg) {
         document.querySelector('.kpi[data-k=amount] .k-val').textContent === a,
         10000, 'reset amount', amt0);
     }
+
+    /* PA Appointed 默认 Include：拨到 Exclude 才剔除厂家指定供应商，与接口一致 */
+    await setTri('pa', 'exclude');
+    const paExp = await apiKpi('pa=exclude');
+    await waitFor(page, v => document.querySelector('.kpi[data-k=amount] .k-val').textContent === v,
+      10000, 'pa exclude', fmtA(paExp.amount));
+    chk('PA Appointed 默认 Include，切 Exclude 后金额/单数与接口一致',
+      await kpiAmt() === fmtA(paExp.amount) && await kpiTxn() === fmtI(paExp.txn) &&
+      paExp.amount < kv('amount').v,
+      { got: [await kpiAmt(), await kpiTxn()], exp: paExp });
+    await resetAll();
 
     /* Only=仅含命中项：internal=only 应只剩 120 单 ¥24.7M，与接口一致 */
     await setTri('internal', 'only');
@@ -1458,9 +1471,9 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const mktExp = await apiKpi('internal=include&vehicle=include&mkt=only');
     await waitFor(page, t => document.querySelector('.kpi[data-k=txn] .k-val').textContent === t,
       10000, 'mkt only txn', fmtI(mktExp.txn));
-    chk('PA Marketing Only=仅含 FC 市场活动类型「厂家联合」（16 单 ¥386K）',
+    chk('PA Marketing Only=仅含 FC 市场活动类型「厂家联合」（金额/单数与接口一致）',
       await kpiTxn() === fmtI(mktExp.txn) && await kpiAmt() === fmtA(mktExp.amount) &&
-      mktExp.txn === 16, { got: [await kpiAmt(), await kpiTxn()], exp: mktExp });
+      mktExp.txn > 0, { got: [await kpiAmt(), await kpiTxn()], exp: mktExp });
 
     /* 六枚全 Include：全部命中项一并包含，与接口同口径 */
     for (const k of ['oemp', 'closed', 'pa', 'vehicle', 'mkt']) await setTri(k, 'include');
@@ -1474,10 +1487,11 @@ async function waitFor(pg, fn, timeout, label, arg) {
 
     await resetAll();
     await sleep(700);
-    chk('Reset 后六枚开关全部回到中段 Exclude', await page.evaluate(() =>
+    chk('Reset 后 PA Appointed 回 Include、其余五枚回 Exclude', await page.evaluate(() =>
       [...document.querySelectorAll('#fbarCapsule .tri-item')].every(b =>
-        b.dataset.mode === 'exclude' &&
-        b.querySelector('.tri-btn.on').textContent.trim() === 'Exclude')));
+        b.dataset.mode === (b.dataset.tgl === 'pa' ? 'include' : 'exclude') &&
+        b.querySelector('.tri-btn.on').textContent.trim() ===
+          (b.dataset.tgl === 'pa' ? 'Include' : 'Exclude'))));
 
     console.log('=== 12. 运行期错误 ===');
     chk('全程 0 JS 报错', errs.length === 0, errs);

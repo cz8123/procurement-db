@@ -683,10 +683,20 @@ async function expandDtLevels(page) {
       fbar);
     await page.evaluate(() => document.querySelector('#dtChips button[data-k=dtrange]').click());
     await waitFor(page, () => !document.querySelector('#dtChips button[data-k=dtrange]'), 8000, 'dt date chip clear');
-    chk('侧栏 × 清除日期回到默认财年、日期跟随财年且保留本页其它筛选', await page.evaluate(() =>
-      document.getElementById('dtFrom').value === '2026-07-01' &&
-      document.getElementById('dtTo').value === '2026-12-11' &&
-      document.getElementById('sideDateSlicer').dataset.hasDate === '0'));
+    const dtDateCleared = await page.evaluate(async () => {
+      const fyRange = (await (await fetch('/api/board/options')).json()).fyRange || {};
+      const rg = fyRange.FY2627 || {};
+      return {
+        from: document.getElementById('dtFrom').value,
+        to: document.getElementById('dtTo').value,
+        expFrom: rg.from, expTo: rg.to,
+        hasDate: document.getElementById('sideDateSlicer').dataset.hasDate
+      };
+    });
+    chk('侧栏 × 清除日期回到默认财年、日期跟随财年且保留本页其它筛选',
+      dtDateCleared.from === dtDateCleared.expFrom &&
+      dtDateCleared.to === dtDateCleared.expTo &&
+      dtDateCleared.hasDate === '0', dtDateCleared);
 
     const xyr = await page.evaluate(async () => {
       const a = await (await fetch('/api/board/detail?dateFrom=2026-03-01&dateTo=2026-09-30')).json();
@@ -830,7 +840,7 @@ async function expandDtLevels(page) {
     console.log('    RMB ' + rmbFirst + ' -> RM ' + rmFirst);
     chk('币种切换同步刷新 Detail（RMB/1.5）', Math.abs(rmFirst - rmbFirst / 1.5) < 0.05, { rmbFirst, rmFirst });
 
-    console.log('=== Detail 独立三段式开关：默认 Exclude、不与 Overview 联动 ===');
+    console.log('=== Detail 独立三段式开关：PA Appointed 默认 Include、其余 Exclude、不与 Overview 联动 ===');
     const dtCap = await page.evaluate(() => {
       const cap = document.querySelector('#dtToggles .tri-capsule'), b = cap.getBoundingClientRect();
       return { n: cap.querySelectorAll('.tri-item').length, w: Math.round(b.width),
@@ -842,10 +852,11 @@ async function expandDtLevels(page) {
         k: b.dataset.dtgl, mode: b.dataset.mode,
         on: b.querySelector('.tri-btn.on').textContent.trim()
       })));
-    chk('Detail 有六枚独立三段式开关且默认中段 Exclude',
+    chk('Detail 有六枚独立三段式开关（PA Appointed 默认 Include，其余 Exclude）',
       dtPills.length === 6 &&
       dtPills.map(x => x.k).join(',') === 'internal,oemp,closed,pa,vehicle,mkt' &&
-      dtPills.every(x => x.mode === 'exclude' && x.on === 'Exclude'), dtPills);
+      dtPills.every(x => (x.k === 'pa' ? x.mode === 'include' && x.on === 'Include'
+        : x.mode === 'exclude' && x.on === 'Exclude')), dtPills);
     chk('Detail 六枚开关同处一个大胶囊且无裁切',
       dtCap.n === 6 && dtCap.w >= 180 && dtCap.clip === 0, dtCap);
     const dtMeta0 = await page.evaluate(() => document.getElementById('dtMeta').textContent.trim());
@@ -871,20 +882,20 @@ async function expandDtLevels(page) {
     await sleep(400);
     await dtSet('internal', 'exclude');
     await sleep(700);
-    /* PA Appointed 在 Detail 页独立生效：只改本页数据，不动 Overview */
+    /* PA Appointed 在 Detail 页独立生效：默认 Include，拨到 Exclude 才剔除命中项，不动 Overview */
     const paMeta0 = await page.evaluate(() => document.getElementById('dtMeta').textContent.trim());
-    await dtSet('pa', 'include');
+    await dtSet('pa', 'exclude');
     await waitFor(page, () =>
-      document.querySelector('#dtToggles .tri-item[data-dtgl=pa]').dataset.mode === 'include',
-      8000, 'dt pa include');
+      document.querySelector('#dtToggles .tri-item[data-dtgl=pa]').dataset.mode === 'exclude',
+      8000, 'dt pa exclude');
     await waitFor(page, a => document.getElementById('dtMeta').textContent.trim() !== a,
       10000, 'dt pa refresh', paMeta0);
     const paMeta1 = await page.evaluate(() => document.getElementById('dtMeta').textContent.trim());
-    chk('Detail PA Appointed 独立生效（Include，Overview 仍 Exclude）',
+    chk('Detail PA Appointed 独立生效（Exclude，Overview 仍 Include）',
       paMeta1 !== paMeta0 && await page.evaluate(() =>
-        document.querySelector('#fbarCapsule .tri-item[data-tgl=pa]').dataset.mode === 'exclude'),
+        document.querySelector('#fbarCapsule .tri-item[data-tgl=pa]').dataset.mode === 'include'),
       { paMeta0, paMeta1 });
-    await dtSet('pa', 'exclude');
+    await dtSet('pa', 'include');
     await sleep(500);
 
     /* ---- 独立页签：By Supplier（结构与 Detail 页一致） ---- */

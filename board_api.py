@@ -184,7 +184,7 @@ def _json_cache_store(resp):
 # ---------------------------------------------------------------------------
 # URLSearchParams 按参数名字母序序列化，预热 URL 必须逐字一致才能命中缓存
 _TRI_WARMUP = ("closed=exclude&cur=RMB&internal=exclude&mkt=exclude&"
-               "oemp=exclude&pa=exclude&vehicle=exclude")
+               "oemp=exclude&pa=include&vehicle=exclude")
 WARMUP_URLS = (
     "/api/board/options",
     "/api/board/data?" + _TRI_WARMUP,
@@ -324,6 +324,9 @@ TRI_MODES = ("only", "exclude", "include")
 def _tri_mode(args, key):
     vals = [v.strip().lower() for v in args.getlist(key) if v not in ("", None)]
     v = vals[0] if vals else ""
+    if not v:
+        # 2026-12-29 用户要求：PA Appointed 默认 Include，其余五枚默认 Exclude
+        return "include" if key == "pa" else "exclude"
     if v in ("only", "仅含"):
         return "only"
     if v in ("include", "包含", "是", "yes", "1", "true"):

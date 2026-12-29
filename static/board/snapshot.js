@@ -28,8 +28,8 @@
                      'pa', 'closed', 'vehicle', 'mkt'];
 
   function readFilters(sp) {
-    /* 六枚三段式开关默认 exclude（不含命中项），与在线 /api/board/* 同口径 */
-    var o = { internal: ['exclude'], oemp: ['exclude'], pa: ['exclude'],
+    /* 六枚三段式开关默认（PA Appointed=include，其余 exclude），与在线 /api/board/* 同口径 */
+    var o = { internal: ['exclude'], oemp: ['exclude'], pa: ['include'],
               closed: ['exclude'], vehicle: ['exclude'], mkt: ['exclude'] };
     FILTER_KEYS.forEach(function (k) {
       var v = sp.getAll(k).filter(function (x) { return x !== '' && x != null; });

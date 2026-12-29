@@ -197,14 +197,15 @@ async function waitFor(pg, fn, timeout, label) {
       const tv = snap.monthly.series.reduce((s, x) => s + x.vals.reduce((p2, v) => p2 + v, 0), 0);
       const tl = live.monthly.series.reduce((s, x) => s + x.vals.reduce((p2, v) => p2 + v, 0), 0);
       chk('月度合计一致', Math.abs(tv - tl) < 1, [tv, tl]);
-      /* 类别明细表要吃 sup（去重供应商数）与 share，一并比对 */
+      /* 类别明细表要吃 sup（去重供应商数）与 share，一并比对；金额按分取规避 JS/SQLite 浮点尾差 */
+      const r2 = v => Math.round((v || 0) * 100) / 100;
       chk('帕累托一致（含供应商数/占比）',
-        JSON.stringify(snap.pareto.rows.map(r => [r.k, r.v, r.n, r.sup, r.share])) ===
-        JSON.stringify(live.pareto.rows.map(r => [r.k, r.v, r.n, r.sup, r.share])),
+        JSON.stringify(snap.pareto.rows.map(r => [r.k, r2(r.v), r.n, r.sup, r.share])) ===
+        JSON.stringify(live.pareto.rows.map(r => [r.k, r2(r.v), r.n, r.sup, r.share])),
         snap.pareto.rows.slice(0, 2));
       const cdSnapRows = (snap.catdetail || { rows: [] }).rows;
       const cdLiveRows = live.catdetail.rows;
-      const cdKey = r => [r.dept, r.k, r.v, r.n, r.sup, r.share];
+      const cdKey = r => [r.dept, r.k, r2(r.v), r.n, r.sup, r.share];
       const cdDiff = cdSnapRows.findIndex((r, i) => {
         const b = cdLiveRows[i];
         return !b || JSON.stringify(cdKey(r)) !== JSON.stringify(cdKey(b));
@@ -215,7 +216,7 @@ async function waitFor(pg, fn, timeout, label) {
           live: cdLiveRows[cdDiff], n: [cdSnapRows.length, cdLiveRows.length] });
       const sd = (snap.catdetail || { deptTotals: [] }).deptTotals;
       const ld = live.catdetail.deptTotals || [];
-      const dKey = r => [r.dept, r.v, r.n, r.sup, r.po_paid];
+      const dKey = r => [r.dept, r2(r.v), r.n, r.sup, r2(r.po_paid)];
       const dDiff = sd.findIndex((r, i) => !ld[i] ||
         JSON.stringify(dKey(r)) !== JSON.stringify(dKey(ld[i])));
       chk('部门小计一致（离线 vs 在线）',
@@ -333,9 +334,16 @@ async function waitFor(pg, fn, timeout, label) {
       9000, '切回');
     await page.keyboard.press('Escape');
 
-    /* 离线月度图下钻 Region → City → Company，与在线接口同口径 */
-    await page.evaluate(() => document.querySelector('#chMonthly rect.seg')
-      .dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    /* 离线月度图下钻 Region → City → Company，与在线接口同口径
+       （现代面积流用 path.seg + areaHit 按坐标命中，需带 clientX/clientY） */
+    await page.evaluate(() => {
+      const seg = document.querySelector('#chMonthly path.seg') ||
+                  document.querySelector('#chMonthly rect.seg');
+      const r = seg.getBoundingClientRect();
+      seg.dispatchEvent(new MouseEvent('click', {
+        bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2
+      }));
+    });
     await waitFor(page, () => /Monthly Spend by City/.test(document.getElementById('mTitle').textContent),
       8000, 'offline city');
     const offCityDrill = await page.evaluate(async () => {
@@ -426,14 +434,13 @@ async function waitFor(pg, fn, timeout, label) {
                     ellipsis: getComputedStyle(td).textOverflow,
                     hasTipBox: !!document.querySelector('#dtTip') } : null;
     });
-    chk('离线 Detail 14 列：去掉 Internal Purchase，保险类别后加市场活动类型',
-      dtOff.length === 14 && dtOff[1].indexOf('City') === 0 &&
+    chk('离线 Detail 12 列：去掉 Method/Reason，保险类别后加市场活动类型',
+      dtOff.length === 12 && dtOff[1].indexOf('City') === 0 &&
       dtOff[3].indexOf('Category') === 0 && dtOff[4].indexOf('Sub-Cat.') === 0 &&
       dtOff[5].indexOf('Insurance Cat.') === 0 && dtOff[6].indexOf('Marketing Type') === 0 &&
-      dtOff[7].indexOf('Supplier') === 0 && dtOff[8].indexOf('Method') === 0 &&
-      dtOff[9].indexOf('Reason') === 0 && dtOff[10].indexOf('Note') === 0 &&
-      dtOff[11].indexOf('Date') === 0 && dtOff[12].indexOf('PRPO Amount') === 0 &&
-      dtOff[13].indexOf('PO Paid') === 0, dtOff);
+      dtOff[7].indexOf('Supplier') === 0 && dtOff[8].indexOf('Note') === 0 &&
+      dtOff[9].indexOf('Date') === 0 && dtOff[10].indexOf('PRPO Amount') === 0 &&
+      dtOff[11].indexOf('PO Paid') === 0, dtOff);
     chk('离线说明也是单行 + 省略号 + data-tip（悬停浮窗同构）',
       !!noteOff && noteOff.ellipsis === 'ellipsis' && noteOff.hasTipBox &&
       noteOff.text.length > 0 && noteOff.tip.length > 0, noteOff);
@@ -443,9 +450,9 @@ async function waitFor(pg, fn, timeout, label) {
       const child = document.querySelector('#dtTbl tr.dt-child');
       const cc = child ? [...child.children].map(t => t.textContent.trim()) : [];
       return { city: cells.slice(0, 3), child: cc.slice(0, 6),
-               ok: !!cells[1] && /subtotal/.test(cells[2] || '') && cc.length === 14 };
+               ok: !!cells[1] && /subtotal/.test(cells[2] || '') && cc.length === 12 };
     });
-    chk('离线 City：城市分组行带小计、明细行 14 列', offCity.ok, offCity);
+    chk('离线 City：城市分组行带小计、明细行 12 列', offCity.ok, offCity);
     const offCat = await page.evaluate(() => {
       const tr = document.querySelector('#dtTbl tr.dt-child');
       const cells = tr ? [...tr.children].map(td => td.textContent.trim()) : [];
@@ -504,10 +511,10 @@ async function waitFor(pg, fn, timeout, label) {
       document.querySelectorAll('.fdrop').length === 6, 9000, 'offline reason reset');
     chk('离线：Reset 后理由段消失、筛选条仍是 6 个切片器', true);
 
-    console.log('=== 5d. 离线：界面同步（卡片 ? 口径说明按钮） ===');
-    chk('离线：卡片 ? 口径说明按钮与浮层已恢复', await page.evaluate(() =>
-      document.querySelectorAll('#pgOverview .card-tools .spec-btn').length === 6 &&
-      !!document.getElementById('specPop')));
+    console.log('=== 5d. 离线：界面同步（已移除 ? 口径说明按钮） ===');
+    chk('离线：无卡片 ? 口径说明按钮与浮层（与在线一致）', await page.evaluate(() =>
+      document.querySelectorAll('#pgOverview .card-tools .spec-btn').length === 0 &&
+      !document.getElementById('specPop')));
     chk('离线：无 missing definition 兜底警告', specWarns.length === 0, specWarns);
 
     /* #geo 锚点：离线页既无该页也不该白屏（head 防闪脚本会加 boot-other） */

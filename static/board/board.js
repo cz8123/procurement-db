@@ -126,7 +126,8 @@
      列筛选/排序/展开态本来就挂在各自的 S.detail / S.sup / S.cat 上。 */
   function newBool() {
     var o = {};
-    BOOL_TOGGLES.forEach(function (f) { o[f.k] = ['exclude']; });
+    /* 2026-12-29 用户要求：PA Appointed 默认 Include（包含命中项），其余五枚默认 Exclude */
+    BOOL_TOGGLES.forEach(function (f) { o[f.k] = [f.k === 'pa' ? 'include' : 'exclude']; });
     return o;
   }
   /** 按页取状态：scope = detail | sup | cat */
@@ -142,7 +143,7 @@
     fyRange: {},              // 每个财年的实际日期区间（选财年 → 自动填日期切片器）
     range: null,              // 全库日期范围（日期框 min/max 用，不能取当前财年的）
     latestFy: '',
-    sel: newBool(),   // Overview 默认六枚三段式开关（中段 Exclude）
+    sel: newBool(),   // Overview 默认六枚三段式开关（PA Appointed=Include，其余 Exclude）
     options: {},
     data: null,
     catDept: {},              // 类别明细里已展开业务类别的部门名（默认全部折叠）

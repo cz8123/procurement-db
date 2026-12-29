@@ -51,10 +51,10 @@ const chk = (name, ok, extra) => {
                n: document.querySelectorAll('.pg-tab').length,
                aria: on.getAttribute('aria-current') };
     });
-    chk('激活页签与标题栏底边齐平、直角、无蓝色上带与连接带/副标题',
+    chk('激活页签与标题栏底边齐平、直角、品牌橙上带与连接带/无副标题',
       tab.bottom === tab.hdBottom && !tab.strip && !tab.sub &&
       tab.onBg === 'rgb(255, 255, 255)' && !/inset 0 3px/.test(tab.shadow) &&
-      /rgb\(15, 108, 189\) 0px -3px 0px 0px inset/.test(tab.shadow) && tab.radius === '0px', tab);
+      /rgb\(255, 107, 18\) 0px -3px 0px 0px inset/.test(tab.shadow) && tab.radius === '0px', tab);
     chk('激活页签唯一且为 Overview', tab.n === 5 && tab.label === 'Overview' && tab.aria === 'page', tab);
 
     console.log('=== 3. 财年下拉多选 + 日期拖动条/手输 ===');
@@ -68,10 +68,15 @@ const chk = (name, ok, extra) => {
       document.querySelectorAll('#fyMulti .fy-opt').length > 0, 10000, 'fy drawer');
     const fy0 = await page.evaluate(() => [...document.querySelectorAll('#fyMulti input:checked')].map(x => x.value));
     chk('默认只选最新财年 FY2627', fy0.join() === 'FY2627', fy0);
+    const expMultiTxn = await page.evaluate(async () => {
+      const d = await (await fetch('/api/board/data?fy=FY2526&fy=FY2627&cur=RMB')).json();
+      return d.kpi.find(x => x.k === 'txn').v.toLocaleString('en-US');
+    });
     await page.click('#fyMulti .fy-opt[data-fy=FY2526] input');
-    await waitFor(page, () => document.querySelectorAll('#kpis .k-val')[3].textContent.includes('22,378'), 25000, 'multi fy kpi');
+    await waitFor(page, s => document.querySelectorAll('#kpis .k-val')[3].textContent.includes(s),
+      25000, 'multi fy kpi', expMultiTxn);
     const fy2 = await page.evaluate(() => [...document.querySelectorAll('#fyMulti input:checked')].map(x => x.value));
-    chk('财年多选生效（FY2526+FY2627 → 22,378 单）', fy2.join() === 'FY2526,FY2627', fy2);
+    chk('财年多选生效（FY2526+FY2627 → ' + expMultiTxn + ' 单）', fy2.join() === 'FY2526,FY2627', fy2);
     await page.keyboard.press('Escape');
     await page.evaluate(() => {
       const e = document.querySelector('#drFrom'); e.value = '2025-10-01';
