@@ -145,6 +145,7 @@
     latestFy: '',
     sel: newBool(),   // Overview 默认六枚三段式开关（PA Appointed=Include，其余 Exclude）
     options: {},
+    companyMap: {},   // 英文简称 → 公司中文名（导出时 Company 拆两列用）
     data: null,
     catDept: {},              // 类别明细里已展开业务类别的部门名（默认全部折叠）
     mMode: 'region',          // 月度图：region=区域堆叠 / pair=Total vs Framework
@@ -152,6 +153,8 @@
     methodDrill: null,        // 采购方式饼图下钻：null | SS-Exempt | SS-Non Exempt
     subLevel: null,           // 帕累托下钻：null=类别层 | 'sub'=子类别层
     hlOn: (localStorage.getItem('board-hl') !== '0'),   // 突出显示（PBI highlight）默认开
+    exportFmt: (localStorage.getItem('board.exportFmt') === 'xlsx' ? 'xlsx' : 'csv'), // Export View 点击默认 CSV
+    exportFmtApi: { set: null, get: null },
     hl: null,                 // {src, key, vals, base}：当前高亮的来源视觉对象 + 点击前数据
     hlFresh: false,
     drill: {},                // 下钻数据缓存 {method: {rows,...}}（筛选变化时清空）
@@ -277,10 +280,58 @@
     });
     return p;
   }
-  /** 下载：在线时直接跳转由后端出 CSV；静态快照里由垫片接管，前端自己拼 */
+  /** 下载：在线时 fetch 后端 CSV/XLSX 并落盘（可感知成功/失败）；静态快照由垫片接管 */
   function download(url) {
-    if (window.__SNAP_DOWNLOAD__) { window.__SNAP_DOWNLOAD__(url); return; }
-    window.location.href = url;
+    if (window.__SNAP_DOWNLOAD__) {
+      if (url.indexOf('export.xlsx') >= 0 && window.__SNAP_XLSX__) {
+        window.__SNAP_XLSX__(url); return Promise.resolve();
+      }
+      window.__SNAP_DOWNLOAD__(url); return Promise.resolve();
+    }
+    return fetch(url, { credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          throw new Error('HTTP ' + r.status + (t ? ': ' + t.slice(0, 80) : ''));
+        });
+      }
+      return r.blob().then(function (blob) {
+        if (!blob || !blob.size) throw new Error('empty file');
+        var cd = r.headers.get('Content-Disposition') || '';
+        var m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+        var name = m ? decodeURIComponent(m[1]) : (/filename="?([^";]+)"?/i.exec(cd) || [])[1];
+        if (!name) {
+          var sp = new URL(url, location.href).searchParams;
+          name = 'Procurement_View_' + (sp.get('fy') || '') + '_' + (sp.get('cur') || 'RMB') +
+            (url.indexOf('export.xlsx') >= 0 ? '.xlsx' : '.csv');
+        }
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+        return name;
+      });
+    });
+  }
+  /** 统一导出反馈：正在导出 → 成功 / 失败 */
+  function exportWithFeedback(run, label) {
+    toast('Exporting ' + label + '…', 8000);
+    try {
+      var res = run();
+      if (res && typeof res.then === 'function') {
+        return res.then(function (name) {
+          toast('Export successful' + (name ? ': ' + name : ''), 2600);
+        }).catch(function (err) {
+          toast('Export failed: ' + ((err && err.message) || 'unknown error'), 4500);
+        });
+      }
+      toast('Export successful: ' + label, 2600);
+      return Promise.resolve();
+    } catch (err) {
+      toast('Export failed: ' + ((err && err.message) || 'unknown error'), 4500);
+      return Promise.resolve();
+    }
   }
   /* 前端生成 CSV 下载（Detail / By Supplier 当前视图；离线快照同样可用） */
   function csvCell(v) {
@@ -301,6 +352,154 @@
     a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
+  /* 极简 XLSX 写出（零第三方依赖）：所有单元格显式 wrapText="0"、锁定行高、
+     列宽封顶，避免 Excel 打开后自动换行把长 Note 单元格撑成巨型行。 */
+  var XLSX_CRC = (function () {
+    var t = [];
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function xlsxCrc32(bytes) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) c = XLSX_CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function xlsxZip(files) {
+    var enc = new TextEncoder(), parts = [], central = [], off = 0;
+    files.forEach(function (f) {
+      var nm = enc.encode(f.name), data = f.data, crc = xlsxCrc32(data);
+      var lh = new Uint8Array(30 + nm.length), dv = new DataView(lh.buffer);
+      dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true);
+      dv.setUint16(6, 0x0800, true); dv.setUint16(8, 0, true);
+      dv.setUint16(10, 0, true); dv.setUint16(12, 0, true);
+      dv.setUint32(14, crc, true); dv.setUint32(18, data.length, true);
+      dv.setUint32(22, data.length, true); dv.setUint16(26, nm.length, true);
+      dv.setUint16(28, 0, true); lh.set(nm, 30);
+      parts.push(lh, data);
+      var ch = new Uint8Array(46 + nm.length), cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true); cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0, true); cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nm.length, true); cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true); cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true); cv.setUint32(38, 0, true);
+      cv.setUint32(42, off, true); ch.set(nm, 46);
+      central.push(ch);
+      off += lh.length + data.length;
+    });
+    var csize = central.reduce(function (a, b) { return a + b.length; }, 0);
+    var eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(4, 0, true); ev.setUint16(6, 0, true);
+    ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+    ev.setUint32(12, csize, true); ev.setUint32(16, off, true); ev.setUint16(20, 0, true);
+    return new Blob(parts.concat(central, [eocd]),
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function xlsxEsc(s) {
+    return String(s == null ? '' : s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+  function xlsxColLetter(i) {
+    var s = ''; i++;
+    while (i > 0) {
+      var r = (i - 1) % 26;
+      s = String.fromCharCode(65 + r) + s;
+      i = Math.floor((i - 1) / 26);
+    }
+    return s;
+  }
+  function xlsxWidth(h) {
+    if (/^No\.$/i.test(h)) return 32;
+    if (/Date/i.test(h)) return 14;
+    if (/Note|Reason/i.test(h)) return 48;
+    if (/Amount|Paid/i.test(h)) return 16;
+    return Math.max(10, Math.min(26, h.length * 1.3 + 3));
+  }
+  function saveXlsxFile(head, rows, name) {
+    var enc = new TextEncoder();
+    var cols = head.map(function (h, i) {
+      return '<col min="' + (i + 1) + '" max="' + (i + 1) +
+        '" width="' + xlsxWidth(String(h)) + '" customWidth="1"/>';
+    }).join('');
+    var cellXml = function (v, ref, style) {
+      if (typeof v === 'number' && isFinite(v)) {
+        return '<c r="' + ref + '" s="' + style + '"><v>' + v + '</v></c>';
+      }
+      return '<c r="' + ref + '" s="' + style + '" t="inlineStr"><is><t xml:space="preserve">' +
+        xlsxEsc(v) + '</t></is></c>';
+    };
+    var xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView workbookViewId="0"/></sheetViews>' +
+      '<sheetFormatPr defaultRowHeight="18"/><cols>' + cols + '</cols><sheetData>' +
+      '<row r="1" ht="20" customHeight="1">' +
+      head.map(function (h, i) { return cellXml(h, xlsxColLetter(i) + '1', 1); }).join('') +
+      '</row>' +
+      rows.map(function (r, ri) {
+        return '<row r="' + (ri + 2) + '" ht="18" customHeight="1">' +
+          head.map(function (_, ci) { return cellXml(r[ci], xlsxColLetter(ci) + (ri + 2), 0); }).join('') +
+          '</row>';
+      }).join('') + '</sheetData></worksheet>';
+    var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>' +
+      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="3"><fill><patternFill patternType="none"/></fill>' +
+      '<fill><patternFill patternType="gray125"/></fill>' +
+      '<fill><patternFill patternType="solid"><fgColor rgb="FF0F6CBD"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="2">' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">' +
+      '<alignment horizontal="left" vertical="center" wrapText="0"/></xf>' +
+      '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1">' +
+      '<alignment horizontal="left" vertical="center" wrapText="0"/></xf>' +
+      '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    var types = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '</Types>';
+    var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+      '</Relationships>';
+    var wbXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets><sheet name="View" sheetId="1" r:id="rId1"/></sheets></workbook>';
+    var wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>';
+    var u = function (s) { return enc.encode(s); };
+    var blob = xlsxZip([
+      { name: '[Content_Types].xml', data: u(types) },
+      { name: '_rels/.rels', data: u(rels) },
+      { name: 'xl/workbook.xml', data: u(wbXml) },
+      { name: 'xl/_rels/workbook.xml.rels', data: u(wbRels) },
+      { name: 'xl/styles.xml', data: u(styles) },
+      { name: 'xl/worksheets/sheet1.xml', data: u(xml) }
+    ]);
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+  window.__BOARD_SAVE_XLSX__ = saveXlsxFile;
   function api(path, params) {
     var q = params ? params.toString() : '';
     return fetch(path + (q ? '?' + q : ''), { headers: { 'X-Requested-With': 'fetch' } })
@@ -2527,6 +2726,7 @@
   function loadOptions() {
     return api('/api/board/options').then(function (d) {
       S.options = d.options || {};
+      if (d.companyMap) S.companyMap = d.companyMap;
       S.fyRange = d.fyRange || {};
       /* d.range 是**全库**日期范围；S.options 里装的是筛选值列表，没有 range，
          以前回退到 S.data.range（当前财年）会让日期框的 min/max 卡在本财年内 */
@@ -3553,15 +3753,64 @@
 
     /* Overview「导出当前视图」= 当前筛选结果中有值的数据库字段全部导出（受筛选结果影响）；
        其他页签「导出当前视图」= 仅导出当前表格可见行（所见即所得）。
-       静态快照里 window.__SNAP_DOWNLOAD__ 会接管 Overview 导出。 */
+       点击 Export View 默认 CSV，格式下拉可切 Excel (.xlsx，不自动换行) / CSV (.csv)。
+       静态快照里 window.__SNAP_DOWNLOAD__ / __SNAP_XLSX__ 会接管 Overview 导出。 */
     function exportView() {
-      download('/api/board/export.csv?' + qs({
-        fields: 'auto', sort: 'date', dir: 'desc' }).toString());
-      toast('Exporting current view…');
+      var q = qs({ fields: 'auto', sort: 'date', dir: 'desc' });
+      var url = '/api/board/export.' + (S.exportFmt === 'csv' ? 'csv' : 'xlsx') + '?' + q.toString();
+      return exportWithFeedback(function () { return download(url); }, 'current view');
     }
     function exportContracts() {
-      exportVisibleTable('#fcTbl', 'Framework_visible_' + (S.cur || 'RMB') + '.csv');
+      return exportVisibleTable('#fcTbl', 'Framework_visible_' + (S.cur || 'RMB') + '.csv');
     }
+    function initExportFmt() {
+      var menu = $('#expFmtMenu');
+      function syncMenu() {
+        if (!menu) return;
+        $$('#expFmtMenu button[data-fmt]').forEach(function (b) {
+          b.classList.toggle('on', b.getAttribute('data-fmt') === S.exportFmt);
+        });
+        $$('[data-exp-caret]').forEach(function (b) {
+          b.title = '导出格式：' + (S.exportFmt === 'xlsx' ? 'Excel (.xlsx)' : 'CSV (.csv)') + '（点击切换）';
+        });
+      }
+      syncMenu();
+      document.addEventListener('click', function (e) {
+        var caret = e.target.closest && e.target.closest('[data-exp-caret]');
+        if (caret) {
+          e.stopPropagation();
+          if (!menu.hidden) { menu.hidden = true; return; }
+          var r = caret.getBoundingClientRect();
+          menu.hidden = false;
+          var mw = menu.offsetWidth, mh = menu.offsetHeight;
+          menu.style.left = Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8)) + 'px';
+          menu.style.top = (r.bottom + mh + 8 > innerHeight
+            ? Math.max(8, r.top - mh - 6) : r.bottom + 6) + 'px';
+          syncMenu();
+          return;
+        }
+        if (!menu || menu.hidden) return;
+        var opt = e.target.closest && e.target.closest('#expFmtMenu button[data-fmt]');
+        if (opt) {
+          S.exportFmt = opt.getAttribute('data-fmt');
+          try { localStorage.setItem('board.exportFmt', S.exportFmt); } catch (err) {}
+          syncMenu();
+          toast('Export format: ' + (S.exportFmt === 'xlsx' ? 'Excel (.xlsx)' : 'CSV (.csv)'));
+        }
+        menu.hidden = true;
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && menu && !menu.hidden) menu.hidden = true;
+      });
+      return syncMenu;
+    }
+    var syncExportFmtMenu = initExportFmt();
+    S.exportFmtApi.set = function (fmt) {
+      S.exportFmt = fmt === 'csv' ? 'csv' : 'xlsx';
+      try { localStorage.setItem('board.exportFmt', S.exportFmt); } catch (err) {}
+      syncExportFmtMenu();
+    };
+    S.exportFmtApi.get = function () { return S.exportFmt; };
     $('#btnExport').addEventListener('click', exportView);
     $('#fcExport').addEventListener('click', exportContracts);
 
@@ -4337,7 +4586,9 @@
   window.BoardPages = {
     go: goPage,
     register: function (key, def) { PAGES[key] = def || {}; renderTabs(); },
-    current: function () { return S.page; }
+    current: function () { return S.page; },
+    setExportFmt: function (fmt) { S.exportFmtApi.set(fmt); },
+    exportFmt: function () { return S.exportFmtApi.get(); }
   };
 
   /* ================================================ Detail 大表格
@@ -5438,33 +5689,51 @@
   }
   /** 仅导出当前表格可见行（含表头、分组行按显示文本留空补齐），所见即所得 */
   function exportVisibleTable(sel, fname) {
-    var tbl = $(sel); if (!tbl) return;
-    var vis = function (el) {
-      var s = getComputedStyle(el);
-      return s.display !== 'none' && s.visibility !== 'hidden' && el.getClientRects().length > 0;
-    };
-    var txt = function (el) {
-      return (el.innerText || '').replace(/[▲▼⇅↓↑]/g, '').trim().replace(/\s+/g, ' ');
-    };
-    var head = [].filter.call(tbl.querySelectorAll('thead th'), vis).map(txt);
-    if (!head.length) {
-      var first = tbl.querySelector('tr');
-      if (first) head = [].filter.call(first.children, vis).map(txt);
-    }
-    var rows = [].filter.call(tbl.querySelectorAll('tbody tr'), vis).map(function (tr) {
-      var arr = [].filter.call(tr.children, function (el) {
-        return (el.tagName === 'TD' || el.tagName === 'TH') && vis(el);
-      }).map(function (c) {
-        /* 分组行首列取供应商全名（title），去掉 +/- 与订单数装饰 */
-        var nm = c.querySelector('.sup-name[title]');
-        return nm ? (nm.getAttribute('title') || txt(c)) : txt(c);
+    return exportWithFeedback(function () {
+      var tbl = $(sel); if (!tbl) throw new Error('table not found');
+      var vis = function (el) {
+        var s = getComputedStyle(el);
+        return s.display !== 'none' && s.visibility !== 'hidden' && el.getClientRects().length > 0;
+      };
+      var txt = function (el) {
+        return (el.innerText || '').replace(/[▲▼⇅↓↑]/g, '').trim().replace(/\s+/g, ' ');
+      };
+      var head = [].filter.call(tbl.querySelectorAll('thead th'), vis).map(txt);
+      if (!head.length) {
+        var first = tbl.querySelector('tr');
+        if (first) head = [].filter.call(first.children, vis).map(txt);
+      }
+      var ci = head.indexOf('Company');
+      var rows = [].filter.call(tbl.querySelectorAll('tbody tr'), vis).map(function (tr) {
+        var arr = [].filter.call(tr.children, function (el) {
+          return (el.tagName === 'TD' || el.tagName === 'TH') && vis(el);
+        }).map(function (c) {
+          /* 分组行首列取供应商全名（title），去掉 +/- 与订单数装饰 */
+          var nm = c.querySelector('.sup-name[title]');
+          return nm ? (nm.getAttribute('title') || txt(c)) : txt(c);
+        });
+        while (arr.length < head.length) arr.push('');
+        /* 公司分组行导出纯英文简称（去掉 +/− 与订单数装饰），便于拆双列 */
+        if (ci >= 0 && tr.classList.contains('dt-company')) {
+          arr[ci] = tr.getAttribute('data-company') || arr[ci];
+        }
+        return arr;
       });
-      while (arr.length < head.length) arr.push('');
-      return arr;
-    });
-    if (!head.length || !rows.length) { toast('No visible rows to export'); return; }
-    saveCsvFile(toCsvText(head, rows), fname);
-    toast('Exporting visible rows…');
+      if (!head.length || !rows.length) throw new Error('No visible rows to export');
+      /* 导出口径：Company 拆成「公司中文名」+「英文简称」两列（页面显示仍为英文简称） */
+      if (ci >= 0) {
+        var cmap = S.companyMap || {};
+        head = head.slice(0, ci).concat(['Company', 'Company Abbr.'], head.slice(ci + 1));
+        rows = rows.map(function (arr) {
+          var abbr = arr[ci] || '';
+          return arr.slice(0, ci).concat([cmap[abbr] || abbr, abbr], arr.slice(ci + 1));
+        });
+      }
+      if (S.exportFmt === 'csv') { saveCsvFile(toCsvText(head, rows), fname); return fname; }
+      var xname = fname.replace(/\.csv$/i, '.xlsx');
+      saveXlsxFile(head, rows, xname);
+      return xname;
+    }, 'current view');
   }
   function exportDetailView() {
     exportVisibleTable('#dtTbl', 'Company_visible_' + (S.cur || 'RMB') + '.csv');

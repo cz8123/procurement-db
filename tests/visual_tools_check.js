@@ -422,9 +422,10 @@ const count = (page, s) => page.evaluate(sel => document.querySelectorAll(sel).l
     const expCo = await page.evaluate(async () =>
       (await (await fetch('/api/board/export.csv?fields=auto&fy=FY2627')).text())
         .split('\n')[1].split(','));
-    chk('Company 选项与导出均为英文简称（无中文公司名）',
+    chk('Company 选项为英文简称，导出拆 Company 中文名 + Company Abbr. 英文简称',
       optCo.length > 10 && optCo.every(v => /^[A-Za-z0-9_]+$/.test(v)) &&
-      /^[A-Za-z0-9_]+$/.test(expCo[3]), { opt: optCo.slice(0, 4), col: expCo[3] });
+      /[\u4e00-\u9fa5]/.test(expCo[3]) && /^[A-Za-z0-9_]+$/.test(expCo[4]) &&
+      /^F\d{4}$/.test(expCo[2]), { opt: optCo.slice(0, 4), col: expCo.slice(2, 5) });
 
     console.log('=== 7c. 热力图粘性表头 + 第二行贴内容高度 ===');
     await page.select('#heatN', '20');

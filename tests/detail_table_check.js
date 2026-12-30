@@ -1318,16 +1318,48 @@ async function expandDtLevels(page) {
       exBtns.dtInCard && exBtns.supInCard, exBtns);
 
     await page.evaluate(() => {
-      window.__csvs = [];
+      window.__csvs = []; window.__xlsx = null;
       URL.createObjectURL = function (blob) {
         blob.text().then(function (t) { window.__csvs.push(t); });
+        blob.arrayBuffer().then(function (b) {
+          window.__xlsx = { head: Array.from(new Uint8Array(b).slice(0, 4)),
+                            txt: new TextDecoder().decode(b) };
+        });
         return 'blob:test';
       };
       HTMLAnchorElement.prototype.click = function () {};
     });
     await page.evaluate(() => window.BoardPages.go('detail'));
     await sleep(300);
+    /* 展开首个区域与城市，让公司分组行可见，导出时校验 Company 中文名 + 英文简称 */
+    await page.evaluate(() => {
+      const r = document.querySelector('#dtTbl tbody tr.dt-group .dt-toggle');
+      if (r) r.click();
+    });
+    await sleep(150);
+    await page.evaluate(() => {
+      const c = document.querySelector('#dtTbl tbody tr.dt-city .dt-toggle');
+      if (c) c.click();
+    });
+    await sleep(150);
+    /* 点击默认导出 CSV；下拉切 Excel 校验显式 wrapText="0" + 锁定行高 */
+    chk('Detail Export View 点击默认 CSV',
+      await page.evaluate(() => window.BoardPages.exportFmt() === 'csv'));
+    await page.click('#dtExport + [data-exp-caret]');
+    await page.click('#expFmtMenu button[data-fmt="xlsx"]');
     await page.evaluate(() => document.getElementById('dtExport').click());
+    await waitFor(page, () => !!window.__xlsx, 8000, 'detail xlsx');
+    const dtXlsx = await page.evaluate(() => ({
+      head: window.__xlsx.head,
+      noWrap: window.__xlsx.txt.includes('wrapText="0"'),
+      fixedRow: window.__xlsx.txt.includes('customHeight="1"')
+    }));
+    chk('Detail Export View 切 Excel 导出（ZIP 头、wrapText=0、固定行高）',
+      dtXlsx.head.join(',') === '80,75,3,4' && dtXlsx.noWrap && dtXlsx.fixedRow, dtXlsx);
+    /* 通过格式下拉切到 CSV，保留原 CSV 口径 */
+    await page.click('#dtExport + [data-exp-caret]');
+    await page.click('#expFmtMenu button[data-fmt="csv"]');
+    await page.evaluate(() => { window.__csvs = []; document.getElementById('dtExport').click(); });
     await waitFor(page, () => (window.__csvs || []).length >= 1, 8000, 'detail csv');
     const dtCsv = await page.evaluate(() => {
       const parseCsv = t => {
@@ -1351,19 +1383,29 @@ async function expandDtLevels(page) {
       const metaN = Number(document.getElementById('dtMeta').textContent.split(' ')[0].replace(/,/g, ''));
       const vis = [...document.querySelectorAll('#dtTbl tbody tr')]
         .filter(tr => tr.getClientRects().length > 0).length;
-      return { header: rows[0], n: rows.length, metaN, vis,
+      const ci = rows[0].indexOf('Company'), ai = rows[0].indexOf('Company Abbr.');
+      const pairs = rows.slice(1).filter(r => /^[A-Z0-9]+$/.test(r[ai] || ''))
+        .slice(0, 3).map(r => [r[ci], r[ai]]);
+      return { header: rows[0], n: rows.length, metaN, vis, pairs,
                first: rows[1] ? rows[1].slice(0, 4) : [] };
     });
-    chk('Detail 表 Export View 导出当前可见行 CSV（12 列、行数=可见行、含市场活动类型、无 Method/Reason）',
-      dtCsv.header.length === 12 && dtCsv.header[0] === 'Region' &&
-      dtCsv.header[1] === 'City' && dtCsv.header[6] === 'Marketing Type' &&
-      dtCsv.header[7] === 'Supplier' && dtCsv.header[8] === 'Note' &&
-      /^PRPO Amount/.test(dtCsv.header[10]) && /^PO Paid/.test(dtCsv.header[11]) &&
+    chk('Detail 表 Export View 导出当前可见行 CSV（13 列、行数=可见行、Company 拆中文名+英文简称、无 Method/Reason）',
+      dtCsv.header.length === 13 && dtCsv.header[0] === 'Region' &&
+      dtCsv.header[1] === 'City' && dtCsv.header[2] === 'Company' &&
+      dtCsv.header[3] === 'Company Abbr.' && dtCsv.header[7] === 'Marketing Type' &&
+      dtCsv.header[8] === 'Supplier' && dtCsv.header[9] === 'Note' &&
+      /^PRPO Amount/.test(dtCsv.header[11]) && /^PO Paid/.test(dtCsv.header[12]) &&
       dtCsv.n === dtCsv.vis + 1 && dtCsv.vis < dtCsv.metaN &&
-      dtCsv.first[0].length > 0, dtCsv);
+      dtCsv.first[0].length > 0 && dtCsv.pairs.length > 0 &&
+      dtCsv.pairs.every(p => /[\u4e00-\u9fa5]/.test(p[0])), dtCsv);
 
     await page.evaluate(() => window.BoardPages.go('supplier'));
     await sleep(300);
+    chk('By Supplier 表 Supplier 列字体与 Company 表 Supplier 列一致',
+      await page.evaluate(() => {
+        const s = getComputedStyle(document.querySelector('#supTbl tr.sup-group .sup-name'));
+        return s.fontSize === '12.5px' && s.fontWeight === '400' && s.color === 'rgb(36, 36, 36)';
+      }));
     await page.evaluate(() => document.getElementById('supExport').click());
     await waitFor(page, () => (window.__csvs || []).length >= 2, 8000, 'sup csv');
     const supCsv = await page.evaluate(() => {

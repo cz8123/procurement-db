@@ -8,6 +8,7 @@
   'use strict';
   var S = window.__SNAP__;
   if (!S || !S.rows) return;
+  S.companyMap = S.companyMap || (S.options && S.options.companyMap) || {};
 
   var r2 = function (x) { return x == null ? null : Math.round(x * 100) / 100; };
   var num = function (x) { return x == null ? null : (Math.round(x * 100) / 100); };
@@ -658,7 +659,8 @@
   /* ---------- Overview 导出：当前页面字段，且受当前筛选结果影响 ---------- */
   var EXP_DIMS = [
     ['no', 'No.'], ['date', 'Date'], ['month', 'Fiscal Month'],
-    ['company', 'Company'], ['region', 'Region'], ['city', 'City'],
+    ['company', 'Company'], ['companyAbbr', 'Company Abbr.'],
+    ['region', 'Region'], ['city', 'City'],
     ['brand', 'Brand'],
     ['deptcat', 'Category'], ['cat1', 'Sub-Cat.'],
     ['cat2', 'Insurance Cat.'], ['mtype', 'Marketing Type'],
@@ -674,6 +676,11 @@
   var EXP_LABELS = {};
   EXP_DIMS.forEach(function (d) { EXP_LABELS[d[0]] = d[1]; });
   function expVal(r, k) {
+    /* Fiscal Month 导出按 F2425 / F2526 / F2627（业务财年口径，不带 Y） */
+    if (k === 'month') return r.fy ? 'F' + String(r.fy).slice(2) : '';
+    /* Company 拆两列：中文名 + 英文简称，与在线导出一致 */
+    if (k === 'company') return r.companyCn || S.companyMap[r.company] || r.company || '';
+    if (k === 'companyAbbr') return r.company == null ? '' : r.company;
     if (k === 'exr') return r.method === 'SS-Exempt' ? (r.reason || '') : '';
     if (k === 'ssrr') return r.method === 'SS-Non Exempt' ? (r.reason || '') : '';
     if (k === 'tri_internal') return r.cat3 === '是' ? 'Yes' : 'No';
@@ -694,7 +701,7 @@
       return false;
     }).map(function (d) { return d[0]; });
   }
-  function rowsCsv(sp) {
+  function rowsData(sp) {
     var fy = sp.get('fy') || S.options.latestFy;
     var cur = (sp.get('cur') || 'RMB').toUpperCase() === 'RM' ? 'RM' : 'RMB';
     var rate = rateOf(cur);
@@ -726,20 +733,25 @@
           return v;
         });
       });
-      return { text: toCsv(head, bodyF), name: 'Procurement_View_' + fy + '_' + cur + '.csv' };
+      return { head: head, body: bodyF, name: 'Procurement_View_' + fy + '_' + cur };
     }
     var body = list.map(function (r) {
-      return [r.no, r.date, r.company, r.region, r.brand, r.dept, r.category,
-        r.expense, r.method, r.supplier,
+      return [r.no, r.date, expVal(r, 'company'), r.company, r.region, r.brand, r.dept,
+        r.category, r.expense, r.method, r.supplier,
         r.amount == null ? '' : Math.round((r.amount / rate) * 100) / 100,
         r.days, r.budget, r.level];
     });
     return {
-      text: toCsv(['No.', 'Date', 'Company', 'Region', 'Brand', 'Department',
+      head: ['No.', 'Date', 'Company', 'Company Abbr.', 'Region', 'Brand', 'Department',
         'Category', 'Expense Type', 'Procurement Method', 'Supplier',
-        'Amount (' + cur + ')', 'Days', 'Budget Type', 'Supplier Category'], body),
-      name: 'Procurement_Detail_' + fy + '_' + cur + '.csv'
+        'Amount (' + cur + ')', 'Days', 'Budget Type', 'Supplier Category'],
+      body: body,
+      name: 'Procurement_Detail_' + fy + '_' + cur
     };
+  }
+  function rowsCsv(sp) {
+    var d = rowsData(sp);
+    return { text: toCsv(d.head, d.body), name: d.name + '.csv' };
   }
   function contractsCsv(sp) {
     var cur = (sp.get('cur') || 'RMB').toUpperCase() === 'RM' ? 'RM' : 'RMB';
@@ -776,6 +788,14 @@
     var sp = new URLSearchParams(i < 0 ? '' : url.slice(i + 1));
     var out = path.indexOf('contracts.csv') >= 0 ? contractsCsv(sp) : rowsCsv(sp);
     saveCsv(out.text, out.name);
+  };
+  /* 离线单文件 Excel 导出：复用 board.js 的零依赖 XLSX 写出（wrapText=0、固定行高） */
+  window.__SNAP_XLSX__ = function (url) {
+    var i = url.indexOf('?');
+    var sp = new URLSearchParams(i < 0 ? '' : url.slice(i + 1));
+    var d = rowsData(sp);
+    if (window.__BOARD_SAVE_XLSX__) window.__BOARD_SAVE_XLSX__(d.head, d.body, d.name + '.xlsx');
+    else window.__SNAP_DOWNLOAD__(url.replace('export.xlsx', 'export.csv'));
   };
 
   /* ---------- /api/board/detail + detail/values（Detail 大表格） ----------

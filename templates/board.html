@@ -68,7 +68,10 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       <div class="fbar-capsule" id="fbarCapsule"></div>
       <div class="fbar-r">
         <button class="btn ghost" id="btnReset" title="Reset all filters on this page">Reset</button>
-        <button class="btn" id="btnExport" title="Export current view as CSV">Export View</button>
+        <div class="exp-split">
+          <button class="btn" id="btnExport" title="Export current view">Export View</button>
+          <button type="button" class="exp-caret" data-exp-caret title="选择导出格式" aria-label="Export format">▾</button>
+        </div>
       </div>
     </div>
 
@@ -76,7 +79,10 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       <div class="fbar-capsule" id="dtToggles"></div>
       <div class="fbar-r">
         <button class="btn ghost" id="dtReset" title="Clear column filters">Reset</button>
-        <button class="btn" id="dtExport" title="Export Company view as CSV">Export View</button>
+        <div class="exp-split">
+          <button class="btn" id="dtExport" title="Export Company view">Export View</button>
+          <button type="button" class="exp-caret" data-exp-caret title="选择导出格式" aria-label="Export format">▾</button>
+        </div>
       </div>
     </div>
 
@@ -84,7 +90,10 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       <div class="fbar-capsule" id="supToggles"></div>
       <div class="fbar-r">
         <button class="btn ghost" id="supReset" title="Clear By Supplier column filters">Reset</button>
-        <button class="btn" id="supExport" title="Export By Supplier view as CSV">Export View</button>
+        <div class="exp-split">
+          <button class="btn" id="supExport" title="Export By Supplier view">Export View</button>
+          <button type="button" class="exp-caret" data-exp-caret title="选择导出格式" aria-label="Export format">▾</button>
+        </div>
       </div>
     </div>
 
@@ -92,7 +101,10 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       <div class="fbar-capsule" id="catToggles"></div>
       <div class="fbar-r">
         <button class="btn ghost" id="catReset" title="Clear By Category column filters">Reset</button>
-        <button class="btn" id="catExport" title="Export By Category view as CSV">Export View</button>
+        <div class="exp-split">
+          <button class="btn" id="catExport" title="Export By Category view">Export View</button>
+          <button type="button" class="exp-caret" data-exp-caret title="选择导出格式" aria-label="Export format">▾</button>
+        </div>
       </div>
     </div>
 
@@ -110,7 +122,10 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
       </div>
       <div class="fbar-r">
         <button class="btn ghost" id="fcReset">Reset</button>
-        <button class="btn" id="fcExport" title="Export current view as CSV">Export View</button>
+        <div class="exp-split">
+          <button class="btn" id="fcExport" title="Export current view">Export View</button>
+          <button type="button" class="exp-caret" data-exp-caret title="选择导出格式" aria-label="Export format">▾</button>
+        </div>
       </div>
     </div>
 
@@ -530,6 +545,12 @@ window.__FY_DEFAULT = {{ default_fy|default('', true)|tojson }};
 
 <!-- 单元格悬停浮窗：Detail 表格里被截断的内容（说明、供应商全称）给全文 -->
 <div class="dt-tip" id="dtTip" hidden></div>
+
+<!-- Export View 格式选择：Excel (.xlsx，不自动换行) / CSV (.csv) -->
+<div class="exp-fmt-menu" id="expFmtMenu" hidden>
+  <button type="button" data-fmt="xlsx"><span class="ef-t">Excel (.xlsx)</span></button>
+  <button type="button" data-fmt="csv"><span class="ef-t">CSV (.csv)</span></button>
+</div>
 
 <script>window.__BOARD__ = { css: {{ v_css|tojson }}, js: {{ v_js|tojson }} };</script>
 <script src="{{ url_for('static', filename='board/board.js') }}?v={{ v_js }}"></script>

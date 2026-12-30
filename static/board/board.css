@@ -285,11 +285,11 @@ html.boot-other .hd-r .sel{ display:none !important; }
 /* Export View：实心主按钮，正放在 Reset Filters 下面（同宽右对齐） */
 .fbar-r > .spec-btn{ grid-column:1; grid-row:1; }
 .fbar-r > #btnReset{ grid-column:2; grid-row:1; }
-.fbar-r > #btnExport{
+.fbar-r #btnExport{
   grid-column:2; grid-row:2; width:100%;
   background:var(--navy); color:#fff; border-color:var(--navy);
 }
-.fbar-r > #btnExport:hover{ background:var(--navy-2); border-color:var(--navy-2); }
+.fbar-r #btnExport:hover{ background:var(--navy-2); border-color:var(--navy-2); }
 .fbar-r .btn.ghost{ background:#fff; color:var(--navy); border-color:#C8CFDA; }
 .fbar-r .btn.ghost:hover{ background:#F1F5FA; border-color:#9FB0C4; }
 /* 整页口径说明：小圆形问号，跟新样式统一 */
@@ -1672,12 +1672,12 @@ body{ font-variant-numeric:tabular-nums; }
   border-color:rgba(255,255,255,.28); font-weight:500;
 }
 .hd-r .btn.ghost:hover{ background:rgba(255,255,255,.16); color:#fff; border-color:rgba(255,255,255,.45); }
-.fbar-r > #btnExport{
+.fbar-r #btnExport{
   background:#FF6B12; color:#fff; border-color:#FF6B12;
   font-weight:700; letter-spacing:.1px;
   box-shadow:0 1px 2px rgba(255,107,18,.26);
 }
-.fbar-r > #btnExport:hover{ background:#E55E0B; border-color:#E55E0B; }
+.fbar-r #btnExport:hover{ background:#E55E0B; border-color:#E55E0B; }
 .fbar-r > #btnReset{ background:#fff; color:#0E385E; border-color:#C7D3E1; }
 .fbar-r > .spec-btn{
   background:#F0F5FA; border-color:#CDD9E6; color:#3E5E80; font-weight:700;
@@ -2204,12 +2204,12 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 #pgTabs .fsec{ flex:0 0 auto; }
 #pgTabs > .fbar .fbar-r .btn,
 #pgTabs > .fbar .fbar-r > #btnReset,
-#pgTabs > .fbar .fbar-r > #btnExport{
+#pgTabs > .fbar .fbar-r #btnExport{
   width:100%; box-sizing:border-box; min-width:0; font-size:11.5px;
   padding:6px 8px; border-radius:3px; text-align:center;
 }
-#pgTabs > .fbar .fbar-r > #btnExport{ background:#0F6CBD; color:#FFFFFF; border-color:#0F6CBD; }
-#pgTabs > .fbar .fbar-r > #btnExport:hover{ background:#115EA3; border-color:#115EA3; }
+#pgTabs > .fbar .fbar-r #btnExport{ background:#0F6CBD; color:#FFFFFF; border-color:#0F6CBD; }
+#pgTabs > .fbar .fbar-r #btnExport:hover{ background:#115EA3; border-color:#115EA3; }
 #pgTabs > .fbar .fbar-r > #btnReset{ background:#FFFFFF; color:#242424; border-color:#C8C6C4; }
 #pgTabs > .fbar .fbar-r > .spec-btn{ align-self:flex-start; order:-1; }
 .fc-side-filters{ display:flex; flex-direction:column; gap:5px; }
@@ -3462,3 +3462,43 @@ button:focus-visible, select:focus-visible, input:focus-visible{
 /* 热力图类别表头可点击下钻到 Sub-Cat. */
 #chHeat .heat-head .hcol{ cursor:pointer; }
 #chHeat .heat-head .hcol-hit:hover{ fill:rgba(14,56,94,.07); }
+
+/* 2026-12-30：Export View 拆分为主按钮 + 格式选择（Excel 不自动换行 / CSV） */
+.fbar-r .exp-split{ position:relative; display:flex; flex:1 1 0px; min-width:0; width:100%; }
+#pgTabs > .fbar .fbar-r > #btnReset,
+#pgTabs > .fbar .fbar-r > .exp-split{ flex:0 1 calc(50% - 3px); width:calc(50% - 3px); min-width:0; }
+.fbar-r .exp-split > .btn[id$="Export"]{
+  flex:1 1 auto; width:100%; min-width:0; padding-right:36px;
+}
+.fbar-r .exp-caret{
+  position:absolute; right:0; top:0; bottom:0; width:32px; padding:0;
+  display:flex; align-items:center; justify-content:center;
+  background:transparent; border:0;
+  border-radius:0 3px 3px 0; color:#FFFFFF; font-size:0; line-height:1;
+  cursor:pointer;
+}
+.fbar-r .exp-caret::after{
+  content:''; width:0; height:0; display:block;
+  border-left:6px solid transparent; border-right:6px solid transparent;
+  border-top:8px solid #FFFFFF;
+}
+.fbar-r .exp-caret:hover{ background:rgba(0,0,0,.14); }
+.exp-fmt-menu{
+  position:fixed; z-index:9999; min-width:212px; padding:5px;
+  background:#FFFFFF; border:1px solid #D8DEE7; border-radius:7px;
+  box-shadow:0 8px 24px rgba(16,28,48,.16);
+}
+.exp-fmt-menu button{
+  width:100%; display:flex; flex-direction:column; gap:2px;
+  padding:7px 10px; border:0; border-radius:5px; background:transparent;
+  text-align:left; cursor:pointer;
+}
+.exp-fmt-menu button:hover{ background:#F1F5FA; }
+.exp-fmt-menu button.on{ background:#FFF1E6; }
+.exp-fmt-menu .ef-t{ font-size:12px; font-weight:700; color:#18324D; }
+.exp-fmt-menu button.on .ef-t{ color:#FF6B12; }
+
+/* By Supplier 的 Supplier 名称字体与 Company 表 Supplier 列统一（常规 12.5px 深灰，不加粗蓝） */
+#pgSupplier .sup-tbl tr.sup-group td.sup-gcell .sup-name{
+  font-size:12.5px; font-weight:400; color:#242424;
+}

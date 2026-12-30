@@ -15,11 +15,13 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
 import time
+import zipfile
 from decimal import Decimal, ROUND_HALF_UP
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 from werkzeug.datastructures import MultiDict
 
 from supplier_name import split_en, clean_en, english_variants
@@ -57,6 +59,12 @@ CMAP_CITY_EXPR = ('COALESCE(NULLIF(TRIM((SELECT m."CityCN" FROM dim_company_map 
 CMAP_COMPANY_EXPR = ('COALESCE(NULLIF(TRIM((SELECT m."CompanyAbbreviationEN" '
                      'FROM dim_company_map m WHERE m."CompanyAbbreviation"=p."Company_cn")),\'\'), '
                      'p."Company_cn")')
+# 导出用：公司中文名（映射表 CompanyAbbreviation 与英文简称同一条记录，缺映射回落原值）
+CMAP_COMPANY_CN_EXPR = ('COALESCE(NULLIF(TRIM((SELECT m."CompanyAbbreviation" '
+                        'FROM dim_company_map m WHERE m."CompanyAbbreviation"=p."Company_cn")),\'\'), '
+                        'p."Company_cn")')
+# Fiscal Month 导出格式：F2425 / F2526 / F2627（业务口径，不带 Y）
+FISCAL_MONTH_EXPORT_EXPR = 'REPLACE(c."FiscalYearName", \'FY\', \'F\')'
 # 需要换表达式的筛选维度，其余仍是裸列名（_id() 会加引号）
 FILTER_EXPR = {"sub": SUB_EXPR, "city": CMAP_CITY_EXPR, "company": CMAP_COMPANY_EXPR}
 
@@ -493,6 +501,14 @@ def _build_options(regs=(), cats=()):
         out["fyRange"] = {r[0]: {"from": r[1], "to": r[2]} for r in c.execute(
             'SELECT FY, MIN("Date"), MAX("Date") FROM dash_po '
             "WHERE FY IS NOT NULL AND TRIM(FY) <> '' GROUP BY FY ORDER BY FY")}
+        # 英文简称 → 公司中文名：供前端「导出当前可见行」把 Company 拆成两列
+        cmap = {}
+        for abbr, cn in c.execute(
+                'SELECT "CompanyAbbreviationEN", "CompanyAbbreviation" FROM dim_company_map '
+                'WHERE "CompanyAbbreviationEN" IS NOT NULL '
+                'AND TRIM("CompanyAbbreviationEN") <> \'\''):
+            cmap.setdefault(abbr.strip(), cn)
+        out["companyMap"] = cmap
         for key, col in FILTERS.items():
             # supplier 4982 个值，前端走抽屉搜索；sub 只在帕累托下钻时点选，
             # 都不进筛选下拉，省掉一次全表 GROUP BY
@@ -1145,8 +1161,9 @@ def _company_rows(c, base, params, page, size, args, where=""):
 _EXPORT_PAGE_FIELDS = [
     ("No.", 'p."No."', False),
     ("Date", 'p."Date"', False),
-    ("Fiscal Month", 'c."FiscalMonthNumber"', False),
-    ("Company", CMAP_COMPANY_EXPR, False),
+    ("Fiscal Month", FISCAL_MONTH_EXPORT_EXPR, False),
+    ("Company", CMAP_COMPANY_CN_EXPR, False),
+    ("Company Abbr.", CMAP_COMPANY_EXPR, False),
     ("Region", 'p."Region_cn"', False),
     ("City", CMAP_CITY_EXPR, False),
     ("Brand", 'p."Brand"', False),
@@ -1186,6 +1203,123 @@ _EXPORT_PAGE_BASE = (
     ' WHERE ')
 
 
+def _export_page_query(args):
+    """Overview「导出当前视图」共用的字段挑选 + SQL 构造（CSV / XLSX 同口径）。"""
+    c = con()
+    try:
+        fys = _fy_list(c)
+        fy = args.get("fy") or (fys[-1] if fys else None)
+        cur, rate = _rate(args)
+        where, params = _rows_where(args, fy)
+        sort = _SORTS.get(args.get("sort", "date"), 'p."Date"')
+        dirn = "ASC" if args.get("dir") == "asc" else "DESC"
+        # Overview 导出 = 当前页面字段，且仅保留当前筛选结果中有值的列
+        fields = _EXPORT_PAGE_FIELDS
+        calc_base = _EXPORT_PAGE_BASE + where
+        exprs = ['SUM(CASE WHEN (%s) IS NOT NULL AND TRIM(CAST(%s AS TEXT)) <> \'\' THEN 1 ELSE 0 END) f%d'
+                 % (expr, expr, i) for i, (_, expr, _) in enumerate(fields)]
+        row = c.execute('SELECT ' + ', '.join(exprs) + ' ' + calc_base, params).fetchone()
+        picked = [fields[i] for i in range(len(fields)) if row["f%d" % i] > 0]
+        if not picked:
+            return None
+        sel_params, sels, headers, aliases = [], [], [], []
+        for i, (label, expr, money) in enumerate(picked):
+            a = "f%d" % i
+            if money:
+                sels.append('ROUND((%s) / ?, 2) %s' % (expr, a))
+                sel_params.append(rate)
+            else:
+                sels.append('%s %s' % (expr, a))
+            headers.append(label + (' (%s)' % cur if money else ''))
+            aliases.append(a)
+        sql = ('SELECT ' + ', '.join(sels) + ' ' + calc_base +
+               ' ORDER BY %s %s, p."No." ASC' % (sort, dirn))
+        return {"headers": headers, "sql": sql,
+                "params": sel_params + list(params), "aliases": aliases,
+                "fy": fy, "cur": cur}
+    finally:
+        c.close()
+
+
+_XLSX_COL_WIDTHS = {
+    "No.": 32, "Date": 14, "Fiscal Month": 11, "Note": 50,
+    "Exemption Reason": 26, "Single Source Reason": 26,
+    "Supplier": 24, "Company": 22, "Company Abbr.": 15, "City": 18,
+    "Procurement Method": 20, "Supplier Category": 18,
+}
+
+
+def _xlsx_col_width(label):
+    if label in _XLSX_COL_WIDTHS:
+        return _XLSX_COL_WIDTHS[label]
+    if "(" in label:
+        return 17
+    return max(11, min(26, len(label) * 1.25 + 4))
+
+
+@board_bp.get("/export.xlsx")
+def export_xlsx():
+    """Overview 当前视图导出 Excel：所有单元格显式不自动换行、固定行高，
+    避免长 Note 文本在 Excel 里被撑成几十行高的巨型单元格。"""
+    q = _export_page_query(request.args)
+    if not q:
+        return Response("No field values in current view", status=400)
+    try:
+        from openpyxl import Workbook
+        from openpyxl.cell import WriteOnlyCell
+        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        return jsonify({"ok": False, "error": "服务器缺少 openpyxl，暂不支持 Excel 导出"}), 500
+    c = con()
+    try:
+        wb = Workbook(write_only=True)
+        ws = wb.create_sheet("View")
+        ws.sheet_format.defaultRowHeight = 18
+        no_wrap = Alignment(vertical="center", wrap_text=False)
+        hdr_font = Font(bold=True, color="FFFFFFFF")
+        hdr_fill = PatternFill("solid", fgColor="FF0F6CBD")
+        for i, h in enumerate(q["headers"], 1):
+            ws.column_dimensions[get_column_letter(i)].width = _xlsx_col_width(h)
+        hcells = []
+        for h in q["headers"]:
+            hc = WriteOnlyCell(ws, value=h)
+            hc.font, hc.fill, hc.alignment = hdr_font, hdr_fill, no_wrap
+            hcells.append(hc)
+        ws.append(hcells)
+        aliases = q["aliases"]
+        for r in c.execute(q["sql"], q["params"]):
+            row = []
+            for a in aliases:
+                cell = WriteOnlyCell(ws, value="" if r[a] is None else r[a])
+                cell.alignment = no_wrap
+                row.append(cell)
+            ws.append(row)
+        bio = io.BytesIO()
+        wb.save(bio)
+        # openpyxl 省略 wrap_text=False 属性；显式写 wrapText="0" + 锁定行高，
+        # 保证 Excel 即使套用本机模板的自动换行样式，也不会把长 Note 单元格撑大。
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(bio.getvalue())) as zin, \
+                zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "xl/styles.xml":
+                    data = data.decode("utf-8").replace("<alignment ", '<alignment wrapText="0" ').encode("utf-8")
+                elif item.filename == "xl/worksheets/sheet1.xml":
+                    data = re.sub(r'<row r="(\d+)">',
+                                  r'<row r="\1" ht="18" customHeight="1">',
+                                  data.decode("utf-8")).encode("utf-8")
+                zout.writestr(item, data)
+        out.seek(0)
+        fname = "Procurement_View_%s_%s.xlsx" % (q["fy"], q["cur"])
+        return send_file(out, as_attachment=True, download_name=fname,
+                         mimetype="application/vnd.openxmlformats-officedocument."
+                                  "spreadsheetml.sheet")
+    finally:
+        c.close()
+
+
 @board_bp.get("/export.csv")
 def export_csv():
     c = con()
@@ -1198,28 +1332,12 @@ def export_csv():
         dirn = "ASC" if request.args.get("dir") == "asc" else "DESC"
         raw_fields = (request.args.get("fields") or "").strip()
         if raw_fields == "auto":
-            # Overview 导出 = 当前页面字段，且仅保留当前筛选结果中有值的列
-            fields = _EXPORT_PAGE_FIELDS
-            calc_base = _EXPORT_PAGE_BASE + where
-            exprs = ['SUM(CASE WHEN (%s) IS NOT NULL AND TRIM(CAST(%s AS TEXT)) <> \'\' THEN 1 ELSE 0 END) f%d'
-                     % (expr, expr, i) for i, (_, expr, _) in enumerate(fields)]
-            row = c.execute('SELECT ' + ', '.join(exprs) + ' ' + calc_base, params).fetchone()
-            picked = [fields[i] for i in range(len(fields)) if row["f%d" % i] > 0]
-            if not picked:
+            q = _export_page_query(request.args)
+            if not q:
                 return Response("No field values in current view", status=400)
-            sel_params, sels, headers, aliases = [], [], [], []
-            for i, (label, expr, money) in enumerate(picked):
-                a = "f%d" % i
-                if money:
-                    sels.append('ROUND((%s) / ?, 2) %s' % (expr, a))
-                    sel_params.append(rate)
-                else:
-                    sels.append('%s %s' % (expr, a))
-                headers.append(label + (' (%s)' % cur if money else ''))
-                aliases.append(a)
-            sql = ('SELECT ' + ', '.join(sels) + ' ' + calc_base +
-                   ' ORDER BY %s %s, p."No." ASC' % (sort, dirn))
-            all_params = sel_params + list(params)
+            headers, sql, all_params, aliases = (
+                q["headers"], q["sql"], q["params"], q["aliases"])
+            fy, cur = q["fy"], q["cur"]
 
             def gen_page():
                 try:
@@ -1246,8 +1364,9 @@ def export_csv():
                                      "attachment; filename*=UTF-8''%s" %
                                      __import__("urllib.parse", fromlist=["quote"]).quote(fname)})
         base = 'FROM dash_po p JOIN dash_calendar c ON p."Date"=c."Date" WHERE ' + where
-        sql = ('SELECT ' + _ROWS_SELECT + ' ' + base +
-               ' ORDER BY %s %s, p."No." ASC' % (sort, dirn))
+        # 导出 Company 拆两列：公司中文名 + 英文简称（页面显示仍保持英文简称）
+        sql = ('SELECT ' + _ROWS_SELECT + ', ' + CMAP_COMPANY_CN_EXPR + ' company_cn ' +
+               base + ' ORDER BY %s %s, p."No." ASC' % (sort, dirn))
 
         def gen():
             # 流式响应的生成器在视图 return 之后才消费，连接必须活到这里；
@@ -1255,9 +1374,9 @@ def export_csv():
             try:
                 buf = io.StringIO()
                 w = csv.writer(buf)
-                w.writerow(["No.", "Date", "Company", "Region", "Brand", "Department",
-                            "Category", "Expense Type", "Procurement Method", "Supplier",
-                            "Amount (%s)" % cur, "PO Paid (%s)" % cur, "Days",
+                w.writerow(["No.", "Date", "Company", "Company Abbr.", "Region", "Brand",
+                            "Department", "Category", "Expense Type", "Procurement Method",
+                            "Supplier", "Amount (%s)" % cur, "PO Paid (%s)" % cur, "Days",
                             "Budget Type", "Supplier Category"])
                 yield "\ufeff" + buf.getvalue()
                 buf.seek(0)
@@ -1265,9 +1384,9 @@ def export_csv():
                 n = 0
                 for r in c.execute(sql, params):
                     amt = r["amount"]
-                    w.writerow([r["no"], r["date"], r["company"], r["region"], r["brand"],
-                                r["dept"], r["category"], r["expense"], r["method"],
-                                r["supplier"],
+                    w.writerow([r["no"], r["date"], r["company_cn"], r["company"],
+                                r["region"], r["brand"], r["dept"], r["category"], r["expense"],
+                                r["method"], r["supplier"],
                                 round(amt / rate, 2) if amt is not None else "",
                                 round((r["poPaid"] or 0) / rate, 2),
                                 r["days"], r["budget"], r["level"]])

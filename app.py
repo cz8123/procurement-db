@@ -1166,13 +1166,21 @@ def _build_where(cols, coltype, search, filters):
             clauses.append(expr if op == "in" else f"NOT {expr}")
         elif op == "contains":
             clauses.append(f"{qc} LIKE ? ESCAPE '\\'"); params.append(f"%{_like_esc(val)}%")
+        elif op == "notcontains":
+            clauses.append(f"({qc} IS NULL OR {qc} NOT LIKE ? ESCAPE '\\')")
+            params.append(f"%{_like_esc(val)}%")
         elif op == "startswith":
             clauses.append(f"{qc} LIKE ? ESCAPE '\\'"); params.append(f"{_like_esc(val)}%")
-        elif op in ("eq", "ne"):
-            if is_num:
+        elif op == "ends":
+            clauses.append(f"{qc} LIKE ? ESCAPE '\\'"); params.append(f"%{_like_esc(val)}")
+        elif op in ("eq", "ne", "neq"):
+            # neq 是 Excel 文本筛选的「不等于」，始终按原值字符串比较；
+            # eq/ne 在数值列且输入纯数字时走 num_expr，否则回落原值（金额列存 '¥…' 原文）
+            if is_num and op != "neq":
                 try:
                     v = float(val)
                 except (TypeError, ValueError):
+                    clauses.append(f"{qc} {'=' if op == 'eq' else '!='} ?"); params.append(val)
                     continue
                 clauses.append(f"{tf.num_expr(qc)} {'=' if op == 'eq' else '!='} ?"); params.append(v)
             else:

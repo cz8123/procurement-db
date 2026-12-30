@@ -688,32 +688,76 @@
   .popmenu label:hover{background:var(--hover);color:var(--text);}
   .popmenu .pm-scroll{max-height:300px;overflow:auto;margin:-3px -3px 6px;}
 
-  /* 表头下拉筛选（取值勾选 + 高级条件） */
-  .popmenu.pm-wide{width:300px;}
+  /* 表头 Excel 式列筛选浮层（对齐看板前端 board.js / board.css） */
+  .popmenu.pm-wide{width:300px;padding:0;position:fixed;}
+  .pm-title{font-size:12px;font-weight:600;margin:0;padding:7px 9px 6px;color:var(--text);
+    border-bottom:1px solid var(--border-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .pm-title .pm-sub{font-weight:400;color:var(--muted);font-size:11px;}
+  .xl-menu{position:relative;}
+  .xl-menu-top{display:flex;flex-direction:column;}
+  .xl-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 9px;border:0;
+    background:transparent;color:var(--text-2);font-size:12px;text-align:left;cursor:pointer;font-family:var(--ff);}
+  .xl-item i{font-style:normal;font-size:14px;color:var(--brand);font-weight:700;width:14px;text-align:center;}
+  .xl-item:hover{background:var(--brand-l);color:var(--text);}
+  .xl-item.xl-sub i{margin-left:auto;font-size:12px;color:var(--muted);}
+  .xl-tf-chk{display:inline-block;width:12px;color:var(--brand);font-weight:700;}
+  .xl-sep{border-top:1px solid var(--border-2);margin:3px 0;}
+  .xl-search{position:relative;padding:4px 8px 2px;}
+  .xl-search input{width:100%;box-sizing:border-box;border:1px solid var(--border-3);
+    padding:4px 22px 4px 7px;font-size:12px;outline:none;background:var(--surface);
+    color:var(--text);border-radius:4px;margin:0;}
+  .xl-search input:focus{border-color:var(--brand);}
+  .xl-clr{position:absolute;right:10px;top:6px;width:18px;height:18px;border:0;background:transparent;
+    color:var(--muted);font-size:15px;line-height:1;cursor:pointer;border-radius:2px;}
+  .xl-clr:hover{background:var(--hover);color:var(--text);}
+  .xl-checks{padding:2px 8px 0;}
+  .xl-checks label{display:flex;align-items:center;gap:6px;padding:3px 2px;font-size:11.5px;cursor:pointer;color:var(--text-2);}
+  .xl-checks label[hidden]{display:none;}
+  .xl-checks input[type=checkbox]{width:auto;margin:0;flex:none;padding:0;accent-color:var(--brand);}
   .pm-nullbox:not(:empty){padding:0 0 2px;border-bottom:1px solid var(--border-2);}
-  .pm-vals{max-height:258px;overflow:auto;margin:0 -4px 6px;padding:2px 0;
-    border-bottom:1px solid var(--border-2);}
+  .pm-vals{max-height:214px;overflow:auto;margin:4px 8px 6px;padding:2px 0;
+    border:1px solid var(--border-2);}
   /* 日期列的财年/自然年/月份三维选择 */
-  .pm-date{max-height:300px;overflow:auto;margin:0 -4px 6px;padding:2px 0;
-    border-bottom:1px solid var(--border-2);}
+  .pm-date{max-height:300px;overflow:auto;margin:4px 8px 6px;padding:2px 0;
+    border:1px solid var(--border-2);}
   .pm-dategrp + .pm-dategrp{border-top:1px solid var(--border-2);padding-top:4px;}
   .pm-dgh{padding:3px 6px 2px;font-size:11.5px;font-weight:600;color:var(--text-2);}
   .pm-dgh .hint{font-weight:400;margin-left:5px;color:var(--muted);font-size:10.5px;}
   .pm-dgb .pm-datev{padding:3px 6px;}
-  .popmenu .pm-val{display:flex;align-items:center;gap:8px;padding:4px 6px;}
+  .popmenu .pm-val{display:flex;align-items:center;gap:8px;padding:4px 8px;}
+  .popmenu .pm-val:hover{background:var(--brand-l);}
   .popmenu .pm-val input[type=checkbox]{width:auto;margin:0;flex:none;padding:0;accent-color:var(--brand);}
   .pm-val .pv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .pm-val .pn{color:var(--muted);font-size:10.5px;font-variant-numeric:tabular-nums;flex:none;}
-  .pm-tools{display:flex;align-items:center;gap:10px;font-size:11.5px;margin:0 0 6px;}
+  .pm-tools{display:flex;align-items:center;gap:10px;font-size:11.5px;margin:0 8px 4px;color:var(--text-2);}
   .pm-tools a{color:var(--link);cursor:pointer;}
   .pm-tools .hint{margin:0 0 0 auto;font-size:11px;}
   .pm-empty{padding:12px 8px;color:var(--muted);font-size:12px;text-align:center;}
   .pm-more{padding:6px 8px;color:var(--muted);font-size:10.5px;line-height:1.5;}
-  .pm-adv{border-top:1px dashed var(--border-2);padding-top:5px;margin-bottom:6px;}
-  .pm-adv summary{cursor:pointer;font-size:11.5px;color:var(--text-2);padding:2px 0 6px;outline:none;}
-  .pm-adv summary:hover{color:var(--brand-d);}
-  .pm-adv[open] summary{margin-bottom:2px;}
+  .xl-acts{display:flex;justify-content:flex-end;gap:6px;padding:7px 9px;
+    border-top:1px solid var(--border-2);background:var(--surface-2);}
+  .xl-acts .btn{font-size:11.5px;padding:4px 12px;}
+  /* Excel 式「文本筛选」右侧弹出子菜单 */
+  .xl-tf{position:absolute;left:100%;top:0;width:196px;min-height:100%;
+    background:var(--surface);border:1px solid var(--border-3);border-left:0;
+    box-shadow:6px 8px 22px rgba(16,28,48,.18);z-index:5;padding:5px 0;}
+  .xl-tf.flip{left:auto;right:100%;border-left:1px solid var(--border-3);border-right:0;}
+  .xl-tf[hidden]{display:none;}
+  .xl-tf-h{display:flex;align-items:center;justify-content:space-between;
+    font-size:11.5px;font-weight:700;color:var(--text);padding:4px 10px 6px;
+    border-bottom:1px solid var(--border-2);}
+  .xl-tf-h a{color:var(--link);font-weight:400;cursor:pointer;}
+  .xl-tf-ops{display:flex;flex-direction:column;}
+  .xl-tf-ops button{display:flex;align-items:center;gap:6px;border:0;background:transparent;
+    text-align:left;padding:6px 10px;font-size:12px;color:var(--text-2);cursor:pointer;
+    white-space:nowrap;font-family:var(--ff);}
+  .xl-tf-ops button:hover{background:var(--brand-l);color:var(--text);}
+  .xl-tf-in{padding:8px 10px 10px;}
+  .xl-tf-op{font-size:11.5px;color:var(--muted);margin-bottom:6px;}
+  .xl-tf-in input[type=text]{width:100%;box-sizing:border-box;border:1px solid var(--border-3);
+    padding:4px 7px;font-size:12px;outline:none;background:var(--surface);color:var(--text);margin:0;}
+  .xl-tf-in input[type=text]:focus{border-color:var(--brand);}
+  .xl-tf-in .xl-acts{padding:8px 0 0;margin:0 -10px -10px;}
 
   /* ---------------- 通用小件 ---------------- */
   .chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:7px;background:var(--surface-2);
@@ -1740,7 +1784,7 @@
 
 <script>
 const FUNNEL = '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h13l-5 6.2V14l-3-1.6V9.2z" fill="currentColor"/></svg>';
-const OP_LABEL = {contains:"包含",eq:"=",ne:"≠",startswith:"开头是",gt:">",gte:"≥",lt:"<",lte:"≤",empty:"为空",notempty:"不为空",in:"属于",notin:"不属于"};
+const OP_LABEL = {contains:"包含",notcontains:"不包含",eq:"=",ne:"≠",neq:"≠",startswith:"开头是",ends:"结尾是",gt:">",gte:"≥",lt:"<",lte:"≤",empty:"为空",notempty:"不为空",in:"属于",notin:"不属于"};
 const NOVAL_OPS = {empty:1, notempty:1};
 
 let state = {table:null, page:1, size:50, search:"", sort:"", order:"asc",
@@ -2558,76 +2602,147 @@ function filterOperators(isNum){
 function isDateCol(c){
   return /日期|时间|到期|^Date$|Approved on|End Date|updated_at/i.test(String(c||""));
 }
-/* ---- 下拉取值面板状态 ---- */
-const PM = { col:null, values:[], sel:new Set(), inclEmpty:false, q:"",
+/* ---- Excel 式列筛选浮层（对齐看板前端 board.js 5492 行起） ---- */
+const XL_QOPS = {contains:"包含", notcontains:"不包含", begins:"开头是",
+                 ends:"结尾是", eq:"等于", neq:"不等于"};
+const XL_TO_OP = {contains:"contains", notcontains:"notcontains", begins:"startswith",
+                  ends:"ends", eq:"eq", neq:"neq"};
+const OP_TO_XL = {contains:"contains", notcontains:"notcontains", startswith:"begins",
+                  ends:"ends", eq:"eq", ne:"neq", neq:"neq"};
+const XL_TF_ITEMS = [
+  ["eq","等于(E)..."], ["neq","不等于(N)..."], ["begins","开头是(I)..."],
+  ["ends","结尾是(T)..."], ["contains","包含(A)..."], ["notcontains","不包含(D)..."]
+];
+function xlMatchVal(v, op, q){
+  const s = String(v==null?"":v).toLowerCase(), t = String(q==null?"":q).toLowerCase();
+  if(op==="eq") return s===t;
+  if(op==="neq") return s!==t;
+  if(op==="begins") return s.indexOf(t)===0;
+  if(op==="ends") return s.slice(-t.length)===t;
+  if(op==="notcontains") return s.indexOf(t)<0;
+  return s.indexOf(t)>=0;
+}
+function xlMenuTop(title, tfOn, isDate){
+  return `<div class="xl-menu-top">`+
+    `<button type="button" class="xl-item" data-act="sortasc"><i>↑</i>升序(S)</button>`+
+    `<button type="button" class="xl-item" data-act="sortdesc"><i>↓</i>降序(O)</button>`+
+    `</div><div class="xl-sep"></div>`+
+    `<button type="button" class="xl-item" data-act="clear">从“${esc(title)}”中清除筛选器(C)</button>`+
+    (isDate ? "" : `<div class="xl-sep"></div>`+
+      `<button type="button" class="xl-item xl-sub" data-act="tfmenu">`+
+      (tfOn?`<span class="xl-tf-chk">✓</span>`:"")+`文本筛选(E)<i>▸</i></button>`)+
+    `<div class="xl-sep"></div>`;
+}
+function xlTfHtml(curOp){
+  return `<div class="xl-tf-h">文本筛选</div><div class="xl-tf-ops">`+
+    XL_TF_ITEMS.map(o=>`<button type="button" data-op="${o[0]}"><i class="xl-tf-chk">`+
+      (curOp===o[0]?"✓":"")+`</i>${o[1]}</button>`).join("")+
+    `<div class="xl-sep"></div>`+
+    `<button type="button" data-op="custom"><i class="xl-tf-chk"></i>自定义筛选(F)...</button>`+
+    `</div>`;
+}
+function xlTfInputHtml(op){
+  return `<div class="xl-tf-h"><a data-act="tfback">‹ 文本筛选</a></div>`+
+    `<div class="xl-tf-in"><div class="xl-tf-op">${XL_QOPS[op]}</div>`+
+    `<input type="text" data-f="tfval" placeholder="输入文本…">`+
+    `<div class="xl-acts">`+
+      `<button type="button" class="btn" data-act="tfok">确定</button>`+
+      `<button type="button" class="btn ghost" data-act="tfcancel">取消</button>`+
+    `</div></div>`;
+}
+function xlPlaceTf(btn){
+  const menu = document.getElementById("filterMenu"), tf = menu.querySelector(".xl-tf");
+  if(!tf || !btn) return;
+  tf.hidden = false;
+  tf.classList.toggle("flip", menu.getBoundingClientRect().right + 196 > window.innerWidth - 8);
+  tf.style.top = Math.max(0, btn.offsetTop - 4) + "px";
+  tf.style.minHeight = "auto";
+}
+function xlSyncAll(){
+  const menu = document.getElementById("filterMenu");
+  const cb = menu.querySelector(".xl-all input"), box = menu.querySelector("#pmVals");
+  if(!cb || !box) return;
+  const boxes = box.querySelectorAll("input[data-v]");
+  const n = box.querySelectorAll("input[data-v]:checked").length;
+  cb.checked = boxes.length>0 && n===boxes.length;
+  cb.indeterminate = n>0 && n<boxes.length;
+}
+
+const PM = { col:null, values:[], items:[], sel:new Set(), inclEmpty:false, q:"",
              distinct:0, empty:0, truncated:false, seq:0, timer:null,
+             hasFilter:false, add:false, addTouched:false,
+             tfq:"", tfop:"contains", tfSet:false, initSel:false,
+             origVals:[], origSel:[], origInclEmpty:false,
              dateOpts:null, dateSel:{fy:new Set(),year:new Set(),month:new Set()} };
 
-/* 打开某列的表头筛选：优先给「取值下拉」（勾选即筛），高级条件折叠在下面 */
+/* 打开某列的表头筛选：升序/降序、清除筛选器、文本筛选▸、搜索候选、勾选追加、确定/取消 */
 function openFilter(col, ev){
   const menu = document.getElementById("filterMenu");
   const colMenu = document.getElementById("colMenu");
   if(colMenu) colMenu.classList.remove("show");
   const cur = state.filters.find(f=>f.col===col);
   const isDate = isDateCol(col);
-  const isVals = !isDate && !!(cur && (cur.op==="in" || cur.op==="notin"));
+  const isTextOp = !!cur && !isDate && OP_TO_XL[cur.op] && cur.val!=null && cur.val!=="";
   PM.col = col; PM.q = ""; PM.sel = new Set(); PM.inclEmpty = false;
-  PM.values = []; PM.distinct = 0; PM.empty = 0; PM.truncated = false;
+  PM.values = []; PM.items = []; PM.distinct = 0; PM.empty = 0; PM.truncated = false;
   PM.dateOpts = null; PM.dateSel = {fy:new Set(),year:new Set(),month:new Set()};
-  if(isVals){
-    (cur.vals||[]).forEach(v=>PM.sel.add(String(v)));
+  PM.hasFilter = !!cur; PM.add = !!cur; PM.addTouched = false;
+  PM.origVals = cur && (cur.op==="in"||cur.op==="notin") ? (cur.vals||[]).map(String) : [];
+  PM.origSel = PM.origVals.slice(); PM.origInclEmpty = !!(cur && cur.inclEmpty);
+  PM.tfq = isTextOp ? String(cur.val) : "";
+  PM.tfop = isTextOp ? OP_TO_XL[cur.op] : "contains";
+  PM.tfSet = false; PM.initSel = !!isTextOp;
+  if(cur && (cur.op==="in"||cur.op==="notin")){
+    PM.origVals.forEach(v=>PM.sel.add(v));
     PM.inclEmpty = !!cur.inclEmpty;
   }
   if(isDate && cur && cur.op==="datepart"){
     const d = cur.date || {};
     ["fy","year","month"].forEach(k=>(d[k]||[]).forEach(v=>PM.dateSel[k].add(String(v))));
   }
-  const advOpen = !!(cur && cur.op && !isVals && !(isDate && cur.op==="datepart"));
-  const isNum = isNumCol(col);
   menu.dataset.col = col;
   menu.innerHTML =
+    `<div class="xl-menu">`+
     `<div class="pm-title" title="${esc(col)}">筛选：${esc(col)}<span class="pm-sub" id="pmCount"></span></div>`+
+    xlMenuTop(col, !!PM.tfq, isDate)+
     (isDate
       ? `<div class="pm-date" id="pmDate"><div class="pm-empty">加载日期维度…</div></div>`
-      : `<input id="pmSearch" placeholder="搜索取值…" autocomplete="off" oninput="pmSearchChange()">`+
+      : `<div class="xl-search"><input type="search" id="pmSearch" placeholder="搜索候选值…" autocomplete="off">`+
+        `<button type="button" class="xl-clr" data-act="qclear" title="清除">×</button></div>`+
+        `<div class="xl-checks">`+
+          `<label class="xl-all" data-act="all"><input type="checkbox"> (选择所有搜索结果)</label>`+
+          `<label class="xl-add"${PM.hasFilter?"":" hidden"}><input type="checkbox" data-f="add"`+
+            (PM.hasFilter?" checked":"")+`> 将当前所选内容添加到筛选器</label>`+
+        `</div>`+
         `<div class="pm-nullbox" id="pmNull"></div>`+
         `<div class="pm-vals" id="pmVals"><div class="pm-empty">加载取值…</div></div>`+
         `<div class="pm-tools">`+
           `<a onclick="pmSelectAll()">全选</a><a onclick="pmSelectNone()">清空</a>`+
           `<span class="hint" id="pmSelInfo"></span>`+
-        `</div>`) +
-    `<details class="pm-adv"${advOpen?" open":""}>`+
-      `<summary>按条件筛选</summary>`+
-      `<select id="pmOp" onchange="pmOpChange()">`+
-        filterOperators(isNum).map(o=>`<option value="${o[0]}" ${(cur&&cur.op===o[0])?"selected":""}>${o[1]}</option>`).join("")+
-      `</select>`+
-      `<input id="pmVal" type="${isNum?'number':'text'}" placeholder="输入值…" `+
-        `value="${esc(cur&&!isVals&&cur.val!=null?cur.val:"")}" `+
-        `style="display:${cur&&cur.op&&!isVals&&!NOVAL_OPS[cur.op]?"":"none"}" `+
-        `onkeydown="if(event.key==='Enter')applyColFilter()">`+
-    `</details>`+
-    `<div class="pm-actions">`+
-      `<button class="btn ghost sm" onclick="clearColFilter()">清除</button>`+
-      `<button class="btn sm" onclick="applyColFilter()">应用</button>`+
-    `</div>`;
+        `</div><div class="xl-tf" hidden></div>`)+
+    `<div class="xl-acts">`+
+      `<button type="button" class="btn" onclick="applyColFilter()">确定</button>`+
+      `<button type="button" class="btn ghost" onclick="closePm()">取消</button>`+
+    `</div></div>`;
   menu.classList.add("show", "pm-wide");
   const r = ev.currentTarget ? ev.currentTarget.getBoundingClientRect()
                              : ev.target.getBoundingClientRect();
-  menu.style.left = Math.max(8, Math.min(window.innerWidth-330, r.left-210)) + "px";
-  menu.style.top = (r.bottom + window.scrollY + 4) + "px";
+  /* 右侧预留 204px 给「文本筛选」子菜单，保证向右侧弹出且不被视口裁切 */
+  menu.style.left = Math.max(8, Math.min(r.left - 210, window.innerWidth - 308 - 204)) + "px";
+  menu.style.top = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - 430)) + "px";
   if(isDate) loadDateOptions(); else {
     const si = document.getElementById("pmSearch");
-    if(si) setTimeout(()=>si.focus(), 0);
+    if(si) setTimeout(()=>{ if(!menu.hidden && menu.classList.contains("show")) si.focus(); }, 0);
     loadColValues();
   }
 }
 
-/* 拉该列的去重取值（服务端只回前 200 个 + 总数，带关键字时在服务端过滤） */
+/* 拉该列的去重取值（服务端只回前 500 个 + 总数，带关键字时在服务端过滤）
+   级联排除本列自身筛选；无搜索时缓存全量 PM.items 供「文本筛选」按 6 种运算符收敛 */
 async function loadColValues(){
   const seq = ++PM.seq;
-  const p = new URLSearchParams({col:PM.col, limit:200});
+  const p = new URLSearchParams({col:PM.col, limit:500});
   if(PM.q) p.set("q", PM.q);
-  // 级联筛选（Excel 式）：只列其它筛选条件下仍可见的取值
   p.set("filters", JSON.stringify(state.filters||[]));
   if(state.search) p.set("search", state.search);
   try{
@@ -2635,7 +2750,20 @@ async function loadColValues(){
     if(seq !== PM.seq) return;
     PM.values = d.values || []; PM.distinct = d.distinct || 0;
     PM.empty = d.empty || 0; PM.truncated = !!d.truncated;
-    renderPmVals();
+    if(!PM.q || !PM.items.length) PM.items = PM.values.slice();
+    /* 仅文本筛选生效时，首次加载候选即把命中值回显为已勾选（Excel 行为） */
+    if(PM.initSel && PM.tfq){
+      const hit = PM.items.filter(o=>xlMatchVal(o.v, PM.tfop, PM.tfq));
+      PM.sel = new Set(hit.map(o=>String(o.v)));
+      PM.origSel = [...PM.sel];
+      PM.initSel = false;
+      xlRenderList(hit);
+      const m = document.querySelector('#filterMenu [data-act=tfmenu]');
+      if(m && !m.querySelector(".xl-tf-chk")) m.insertAdjacentHTML("afterbegin", `<span class="xl-tf-chk">✓</span>`);
+    }else{
+      PM.initSel = false;
+      xlRenderList(PM.values);
+    }
   }catch(e){
     if(seq !== PM.seq) return;
     const box = document.getElementById("pmVals");
@@ -2646,19 +2774,20 @@ async function loadColValues(){
 function pmSearchChange(){
   clearTimeout(PM.timer);
   const el = document.getElementById("pmSearch");
-  PM.timer = setTimeout(()=>{ PM.q = (el?el.value:"").trim(); loadColValues(); }, 250);
+  PM.timer = setTimeout(()=>{ PM.q = (el?el.value:"").trim(); loadColValues(); }, 180);
 }
 
-function renderPmVals(){
+function xlRenderList(items){
   const box = document.getElementById("pmVals");
   if(!box) return;
-  let html = "";
-  html += PM.values.map(x=>
-    `<label class="pm-val pm-valv" title="${esc(x.v)}">`+
-      `<input type="checkbox" data-v="${esc(x.v)}" ${PM.sel.has(String(x.v))?"checked":""} onchange="pmToggle(this)">`+
-      `<span class="pv">${esc(x.v)}</span><span class="pn">${x.n.toLocaleString()}</span></label>`).join("");
-  if(!PM.values.length) html += `<div class="pm-empty">没有匹配的取值</div>`;
-  if(PM.truncated) html += `<div class="pm-more">仅显示前 ${PM.values.length} 个（该列共 `+
+  let html = items.map(x=>{
+    const v = String(x.v);
+    return `<label class="pm-val pm-valv" title="${esc(v)}">`+
+      `<input type="checkbox" data-v="${esc(v)}" ${PM.sel.has(v)?"checked":""} onchange="pmToggle(this)">`+
+      `<span class="pv">${esc(v)}</span><span class="pn">${x.n.toLocaleString()}</span></label>`;
+  }).join("");
+  if(!items.length) html += `<div class="pm-empty">没有匹配的取值</div>`;
+  if(PM.truncated && !PM.q) html += `<div class="pm-more">仅显示前 ${PM.values.length} 个（该列共 `+
     `${PM.distinct.toLocaleString()} 种取值），可输入关键字搜索</div>`;
   box.innerHTML = html;
   const nul = document.getElementById("pmNull");
@@ -2671,22 +2800,43 @@ function renderPmVals(){
   }
   const cnt = document.getElementById("pmCount");
   if(cnt) cnt.textContent = ` · ${PM.distinct.toLocaleString()} 种取值`;
+  xlSyncAll();
   pmSelInfo();
+}
+
+/* Excel 行为：文本筛选点「确定」后，左侧候选勾选框立刻收敛到命中值并全选 */
+function xlTfSyncList(){
+  const q = PM.tfq, op = PM.tfop;
+  const items = q ? PM.items.filter(o=>xlMatchVal(o.v, op, q)) : PM.items;
+  PM.sel = new Set(q ? items.map(o=>String(o.v)) : PM.origSel);
+  PM.tfSet = !!q;
+  xlRenderList(q ? items : PM.values);
+  const add = document.querySelector("#filterMenu .xl-add"), cb = document.querySelector('#filterMenu [data-f=add]');
+  if(add) add.hidden = !q && !PM.hasFilter;
+  if(cb && (q || PM.hasFilter) && !PM.addTouched){ cb.checked = true; PM.add = true; }
+  const m = document.querySelector('#filterMenu [data-act=tfmenu]');
+  if(m){
+    const old = m.querySelector(".xl-tf-chk"); if(old) old.remove();
+    if(q) m.insertAdjacentHTML("afterbegin", `<span class="xl-tf-chk">✓</span>`);
+  }
 }
 
 function pmToggle(cb){
   if(cb.dataset.empty) PM.inclEmpty = cb.checked;
   else if(cb.checked) PM.sel.add(String(cb.dataset.v));
   else PM.sel.delete(String(cb.dataset.v));
+  PM.tfSet = false;
   pmSelInfo();
 }
 function pmSelectAll(){
   PM.values.forEach(x=>PM.sel.add(String(x.v)));
   if(PM.empty>0) PM.inclEmpty = true;
-  renderPmVals();
+  PM.tfSet = false;
+  xlRenderList(PM.values);
 }
 function pmSelectNone(){
-  PM.sel = new Set(); PM.inclEmpty = false; renderPmVals();
+  PM.sel = new Set(); PM.inclEmpty = false; PM.tfSet = false;
+  xlRenderList(PM.values);
 }
 function pmSelInfo(){
   const el = document.getElementById("pmSelInfo");
@@ -2736,32 +2886,32 @@ function pmToggleDate(el){
   if(el.checked) PM.dateSel[k].add(v); else PM.dateSel[k].delete(v);
 }
 
-function pmOpChange(){
-  const op = document.getElementById("pmOp").value;
-  document.getElementById("pmVal").style.display = (op && !NOVAL_OPS[op]) ? "" : "none";
-  if(op) setTimeout(()=>document.getElementById("pmVal").focus(),0);
-}
-
-/* 应用：高级条件优先（填了条件就按条件），否则按勾选的取值集合 */
+/* 应用：文本筛选未启用「添加到筛选器」时写文本条件，否则按勾选值集合（可扩充已有筛选） */
 function applyColFilter(){
   const menu = document.getElementById("filterMenu");
   const col = PM.col || menu.dataset.col;
-  const opEl = document.getElementById("pmOp");
-  const op = opEl ? opEl.value : "";
   const next = [];
-  if(op){
-    const val = (document.getElementById("pmVal").value||"").trim();
-    if(!NOVAL_OPS[op] && val===""){ toast("请输入筛选值"); return; }
-    next.push({col, op, val});
-  }else if(isDateCol(col)){
+  if(isDateCol(col)){
     const date = {};
     ["fy","year","month"].forEach(k=>{
       const a = [...PM.dateSel[k]];
       if(a.length) date[k] = a;
     });
     if(Object.keys(date).length) next.push({col, op:"datepart", date});
-  }else if(PM.sel.size || PM.inclEmpty){
-    next.push({col, op:"in", vals:[...PM.sel], inclEmpty:PM.inclEmpty});
+  }else if(PM.tfq && PM.tfSet && !(PM.hasFilter && PM.add)){
+    next.push({col, op:XL_TO_OP[PM.tfop] || "contains", val:PM.tfq});
+  }else{
+    const vals = [...PM.sel];
+    const add = !!(PM.hasFilter && PM.add);
+    if(add){
+      /* Excel「将当前所选内容添加到筛选器」：已有筛选值 ∪ 本次命中/勾选值 */
+      const base = PM.origVals.length ? PM.origVals.slice() : PM.origSel.slice();
+      vals.forEach(v=>{ if(base.indexOf(v)<0) base.push(v); });
+      next.push({col, op:"in", vals:base,
+                 inclEmpty:PM.inclEmpty || PM.origInclEmpty});
+    }else if(vals.length || PM.inclEmpty){
+      next.push({col, op:"in", vals, inclEmpty:PM.inclEmpty});
+    }
   }
   state.filters = state.filters.filter(f=>f.col!==col).concat(next);
   closePm();
@@ -2776,9 +2926,105 @@ function clearColFilter(){
 function closePm(){
   const m = document.getElementById("filterMenu");
   m.classList.remove("show", "pm-wide");
-  PM.col = null; PM.values = []; PM.sel = new Set(); PM.inclEmpty = false; PM.q = "";
+  PM.col = null; PM.values = []; PM.items = []; PM.sel = new Set(); PM.inclEmpty = false; PM.q = "";
+  PM.hasFilter = false; PM.add = false; PM.addTouched = false;
+  PM.tfq = ""; PM.tfop = "contains"; PM.tfSet = false; PM.initSel = false;
+  PM.origVals = []; PM.origSel = []; PM.origInclEmpty = false;
   PM.dateOpts = null; PM.dateSel = {fy:new Set(),year:new Set(),month:new Set()};
 }
+
+/* Excel 式菜单交互委托：排序 / 清除筛选器 / 文本筛选右侧子菜单 / 搜索 / 全选 / 追加 */
+(function bindFilterMenu(){
+  const menu = document.getElementById("filterMenu");
+  menu.addEventListener("click", e=>{
+    if(e.target.closest(".xl-tf") || e.target.closest("[data-act=tfmenu]")) e.stopPropagation();
+    const op = e.target.closest(".xl-tf-ops button[data-op]");
+    if(op){
+      const opv = op.dataset.op === "custom" ? "contains" : op.dataset.op;
+      PM.tfop = opv;
+      menu.querySelectorAll(".xl-tf-ops button[data-op]").forEach(b=>b.classList.toggle("on", b.dataset.op===opv));
+      const tf = menu.querySelector(".xl-tf");
+      if(tf){
+        tf.innerHTML = xlTfInputHtml(opv);
+        xlPlaceTf(menu.querySelector("[data-act=tfmenu]"));
+        const iv = tf.querySelector("[data-f=tfval]");
+        if(iv) setTimeout(()=>{ if(!tf.hidden) iv.focus(); }, 0);
+      }
+      return;
+    }
+    const a = e.target.closest("[data-act]");
+    if(!a) return;
+    const act = a.dataset.act;
+    if(act==="tfmenu"){
+      const tf = menu.querySelector(".xl-tf");
+      if(tf){ tf.innerHTML = xlTfHtml(PM.tfop); xlPlaceTf(a); }
+      return;
+    }
+    if(act==="tfback"){
+      const tf = menu.querySelector(".xl-tf");
+      if(tf){ tf.innerHTML = xlTfHtml(PM.tfop); xlPlaceTf(menu.querySelector("[data-act=tfmenu]")); }
+      return;
+    }
+    if(act==="tfcancel"){
+      const tf = menu.querySelector(".xl-tf"); if(tf) tf.hidden = true;
+      return;
+    }
+    if(act==="tfok"){
+      const inp = menu.querySelector("[data-f=tfval]");
+      const val = inp ? inp.value.trim() : "";
+      PM.tfq = val; PM.tfop = menu.querySelector(".xl-tf-ops button.on")?.dataset.op || PM.tfop;
+      xlTfSyncList();
+      const tf = menu.querySelector(".xl-tf"); if(tf) tf.hidden = true;
+      return;
+    }
+    if(act==="qclear"){
+      const si = document.getElementById("pmSearch");
+      if(si){ si.value = ""; si.dispatchEvent(new Event("input", {bubbles:true})); si.focus(); }
+      return;
+    }
+    if(act==="all"){
+      if(e.target.matches("input")) return;   /* 复选框本身交给 change 处理 */
+      e.preventDefault();
+      const cb = a.querySelector("input"); if(cb) cb.checked = true;
+      PM.values.forEach(x=>PM.sel.add(String(x.v)));
+      if(PM.empty>0) PM.inclEmpty = true;
+      PM.tfSet = false;
+      xlRenderList(PM.values);
+      return;
+    }
+    if(act==="sortasc" || act==="sortdesc"){
+      const col = PM.col || menu.dataset.col;
+      state.sort = col; state.order = act==="sortasc" ? "asc" : "desc";
+      closePm(); state.page = 1; loadRows();
+      return;
+    }
+    if(act==="clear"){ clearColFilter(); }
+  });
+  menu.addEventListener("input", e=>{
+    if(e.target.id !== "pmSearch") return;
+    pmSearchChange();
+  });
+  menu.addEventListener("change", e=>{
+    if(e.target.matches(".xl-all input")){
+      const on = e.target.checked;
+      const box = document.getElementById("pmVals");
+      if(box) box.querySelectorAll("input[data-v]").forEach(i=>{ i.checked = on; });
+      if(on){
+        PM.values.forEach(x=>PM.sel.add(String(x.v)));
+        if(PM.empty>0) PM.inclEmpty = true;
+      }else{
+        PM.sel.clear(); PM.inclEmpty = false;
+      }
+      PM.tfSet = false;
+      xlRenderList(PM.values);
+    }else if(e.target.matches("#pmVals input[data-v]")){
+      PM.tfSet = false;
+      xlSyncAll();
+    }else if(e.target.matches("[data-f=add]")){
+      PM.add = e.target.checked; PM.addTouched = true;
+    }
+  });
+})();
 function removeFilter(col){
   state.filters = state.filters.filter(f=>f.col!==col);
   state.page = 1; loadRows();

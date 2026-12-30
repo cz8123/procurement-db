@@ -10,7 +10,7 @@
      所以打开文件后 **财年切换、筛选、下钻、导出全部照旧可用**，不连服务器。
 
 用法：
-    python board_export.py                     # 输出到 exports/
+    python board_export.py                     # 默认输出到 OneDrive 同步目录（同名覆盖）
     python board_export.py --out D:/桌面/采购看板.html
 """
 from __future__ import annotations
@@ -31,7 +31,8 @@ from supplier_name import split_en, clean_en, english_variants
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(APP_DIR, "procurement.db")
 STATIC = os.path.join(APP_DIR, "static", "board")
-OUT_DIR = os.path.join(APP_DIR, "exports")
+# 2026-12-30 用户约定：每次「导出离线版 html」都放到 OneDrive 同步目录，同名文件覆盖
+OUT_DIR = r"D:\OneDrive - Sime Darby Holdings Berhad\过程办公文件\11 WorkBud工作区\采购数据库同步"
 
 # 行级数据列（顺序即 JSON 数组里的顺序）
 ROW_COLS = [

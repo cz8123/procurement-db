@@ -73,7 +73,13 @@ function chk(name, cond, extra) {
       last: (document.querySelector("#pmNull .pm-valnull .pv") || {}).textContent || "",
       hasEmpty: !!m.querySelector(".pm-val input[data-empty]"),
       hasSearch: !!m.querySelector("#pmSearch"),
-      hasAdv: !!m.querySelector(".pm-adv #pmOp"),
+      xlTop: [...m.querySelectorAll(".xl-menu-top .xl-item")].map(e => e.textContent.trim().replace(/^[↑↓]/, "")),
+      hasClear: /清除筛选器/.test((m.querySelector('[data-act=clear]') || {}).textContent || ""),
+      hasTf: !!m.querySelector('[data-act=tfmenu]') && /▸/.test(m.querySelector('[data-act=tfmenu]').textContent),
+      hasAll: /选择所有搜索结果/.test((m.querySelector(".xl-all") || {}).textContent || ""),
+      hasAdd: !!m.querySelector(".xl-add"),
+      addHidden: (m.querySelector(".xl-add") || {}).hidden,
+      hasOk: [...m.querySelectorAll(".xl-acts button")].map(e => e.textContent.trim()),
       inView: r.left >= -1 && r.right <= innerWidth + 1,
     };
   });
@@ -85,7 +91,11 @@ function chk(name, cond, extra) {
       panel.first + " / " + panel.firstN);
   chk("有搜索框", panel.hasSearch);
   chk("有「（空值）」选项（固定显示在列表上方）", panel.hasEmpty && panel.last === "（空值）", panel.last);
-  chk("保留高级条件（按条件筛选）", panel.hasAdv);
+  chk("Excel 式菜单：升序/降序、清除筛选器、文本筛选▸",
+      panel.xlTop.join("|") === "升序(S)|降序(O)" && panel.hasClear && panel.hasTf, panel);
+  chk("Excel 式菜单：(选择所有搜索结果)、追加勾选、确定/取消",
+      panel.hasAll && panel.hasAdd && panel.addHidden === true &&
+      panel.hasOk.join("|") === "确定|取消", panel.hasOk);
   chk("下拉按出现次数降序", panel.first === api.v[0].v);
   await (await page.$("#filterMenu")).screenshot({
     path: "D:/code/采购数据库建设/.shot/cf_panel.png" });
@@ -171,25 +181,106 @@ function chk(name, cond, extra) {
   chk("清除后回到全量", cleared.total === totalAll, cleared.total);
   chk("chips 清空", cleared.chips === 0);
 
-  log("=== 8. 高级条件仍然可用（包含）===");
+  log("=== 8. Excel 文本筛选（向右侧弹子菜单，确定后左侧候选收敛并全选）===");
   await page.evaluate(() => {
     document.querySelector('thead .fn[data-filt="供应商名称"]').click();
   });
   await page.waitForFunction(() => document.querySelectorAll("#pmVals .pm-val").length > 0,
     { timeout: 20000 });
-  await page.evaluate(() => {
-    const d = document.querySelector(".pm-adv"); d.open = true;
-    const s = document.getElementById("pmOp"); s.value = "contains";
-    pmOpChange();
-    document.getElementById("pmVal").value = "深圳";
-    applyColFilter();
+  await page.evaluate(() => document.querySelector('#filterMenu [data-act=tfmenu]').click());
+  await page.waitForFunction(() => {
+    const tf = document.querySelector("#filterMenu .xl-tf");
+    return tf && !tf.hidden && tf.querySelectorAll(".xl-tf-ops button[data-op]").length >= 7;
+  }, { timeout: 8000 });
+  const tfSub = await page.evaluate(() => {
+    const menu = document.getElementById("filterMenu").getBoundingClientRect();
+    const tf = document.querySelector("#filterMenu .xl-tf");
+    const r = tf.getBoundingClientRect();
+    return { right: r.left >= menu.right - 1, ops: tf.querySelectorAll(".xl-tf-ops button[data-op]").length,
+             custom: /自定义筛选/.test(tf.textContent) };
   });
+  chk("文本筛选子菜单向右侧弹出且含 6 运算符 + 自定义", tfSub.right && tfSub.ops === 7 && tfSub.custom, tfSub);
+  await page.evaluate(() => document.querySelector('#filterMenu .xl-tf-ops button[data-op=contains]').click());
+  await page.waitForSelector('#filterMenu [data-f=tfval]', { timeout: 5000 });
+  await page.type('#filterMenu [data-f=tfval]', "深圳");
+  await page.evaluate(() => document.querySelector('#filterMenu [data-act=tfok]').click());
+  await sleep(300);
+  const tfApplied = await page.evaluate(() => ({
+    rows: document.querySelectorAll("#pmVals .pm-valv").length,
+    checked: document.querySelectorAll("#pmVals .pm-valv input:checked").length,
+    allMatch: [...document.querySelectorAll("#pmVals .pm-valv .pv")].every(e => e.textContent.includes("深圳")),
+    tfChk: !!document.querySelector('#filterMenu [data-act=tfmenu] .xl-tf-chk'),
+    addVisible: !document.querySelector("#filterMenu .xl-add").hidden &&
+                document.querySelector('#filterMenu [data-f=add]').checked
+  }));
+  chk("文本筛选确定后左侧候选收敛且全选命中值",
+      tfApplied.rows > 0 && tfApplied.rows === tfApplied.checked && tfApplied.allMatch, tfApplied);
+  chk("文本筛选(E) 打 ✓ 且显示「将当前所选内容添加到筛选器」",
+      tfApplied.tfChk && tfApplied.addVisible, tfApplied);
+  await page.evaluate(() => applyColFilter());
   await sleep(1600);
   const adv = await page.evaluate(() => ({
-    total: state.total, chip: (document.querySelector(".chipf") || {}).textContent || ""
+    total: state.total, chip: (document.querySelector(".chipf") || {}).textContent || "",
+    filters: JSON.stringify(state.filters)
   }));
   chk("包含筛选生效", adv.total > 0 && adv.total < totalAll, adv.total);
   chk("chips 显示「包含」", /包含/.test(adv.chip), adv.chip);
+
+  log("=== 8.5 文本筛选「添加到筛选器」扩充已有筛选、取消不生效、排序与清除筛选器 ===");
+  const baseFilter = await page.evaluate(() => state.filters.find(f => f.col === "供应商名称"));
+  await page.evaluate(() => {
+    document.querySelector('thead .fn[data-filt="供应商名称"]').click();
+  });
+  await page.waitForFunction(() => document.querySelectorAll("#pmVals .pm-val").length > 0,
+    { timeout: 20000 });
+  /* 取消：改勾选后点取消，不改变已应用的筛选 */
+  await page.evaluate(() => {
+    const cb = [...document.querySelectorAll("#pmVals input[data-v]")].find(i => !i.checked);
+    if (cb) cb.click();
+    document.querySelector('#filterMenu [data-act=cancel]')?.click();
+  });
+  await sleep(500);
+  const afterCancel = await page.evaluate(() => JSON.stringify(state.filters));
+  chk("取消不改已应用筛选", afterCancel === JSON.stringify([baseFilter]), afterCancel.slice(0, 120));
+  /* 扩充筛选：已有 contains 深圳，再文本筛选「广州」并勾「添加到筛选器」→ 两项并集，不覆盖 */
+  await page.evaluate(() => {
+    document.querySelector('thead .fn[data-filt="供应商名称"]').click();
+  });
+  await page.waitForFunction(() => document.querySelectorAll("#pmVals .pm-val").length > 0,
+    { timeout: 20000 });
+  await page.evaluate(() => document.querySelector('#filterMenu [data-act=tfmenu]').click());
+  await page.waitForSelector('#filterMenu .xl-tf-ops button[data-op=contains]', { timeout: 5000 });
+  await page.evaluate(() => document.querySelector('#filterMenu .xl-tf-ops button[data-op=contains]').click());
+  await page.waitForSelector('#filterMenu [data-f=tfval]', { timeout: 5000 });
+  await page.type('#filterMenu [data-f=tfval]', "广州");
+  await page.evaluate(() => document.querySelector('#filterMenu [data-act=tfok]').click());
+  await sleep(300);
+  await page.evaluate(() => applyColFilter());
+  await sleep(1600);
+  const added = await page.evaluate(() => ({
+    f: state.filters.find(f => f.col === "供应商名称"), total: state.total
+  }));
+  chk("添加到筛选器：由旧文本条件扩展为勾选值集合（不覆盖为单一条件）",
+      added.f && added.f.op === "in" && (added.f.vals || []).length >= 2 &&
+      added.f.vals.some(v => v.includes("深圳")) && added.f.vals.some(v => v.includes("广州")),
+      { op: added.f && added.f.op, n: (added.f && added.f.vals || []).length, total: added.total });
+  /* 升序(S) 与 清除筛选器(C) */
+  await page.evaluate(() => {
+    document.querySelector('thead .fn[data-filt="供应商名称"]').click();
+  });
+  await page.waitForFunction(() => !!document.querySelector('#filterMenu [data-act=sortasc]'), { timeout: 8000 });
+  await page.evaluate(() => document.querySelector('#filterMenu [data-act=sortasc]').click());
+  await sleep(1200);
+  const sorted = await page.evaluate(() => ({ sort: state.sort, order: state.order }));
+  chk("升序(S) 生效", sorted.sort === "供应商名称" && sorted.order === "asc", sorted);
+  await page.evaluate(() => {
+    document.querySelector('thead .fn[data-filt="供应商名称"]').click();
+  });
+  await page.waitForFunction(() => !!document.querySelector('#filterMenu [data-act=clear]'), { timeout: 8000 });
+  await page.evaluate(() => document.querySelector('#filterMenu [data-act=clear]').click());
+  await sleep(1200);
+  const menuCleared = await page.evaluate(() => ({ total: state.total, filters: state.filters.length }));
+  chk("从列中清除筛选器(C) 生效", menuCleared.total === totalAll && menuCleared.filters === 0, menuCleared);
 
   log("=== 9. 空值筛选 ===");
   await page.evaluate(() => clearAllFilters());

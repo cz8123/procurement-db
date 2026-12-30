@@ -180,12 +180,34 @@ const money = s => Number(String(s).replace(/[^0-9.-]/g, '')) || 0;
       custom.dtFy !== '' && custom.supFrom === '', custom);
 
     console.log('=== 4. 导出与刷新 ===');
+    chk('By Category Export View 点击默认 CSV',
+      await page.evaluate(() => window.BoardPages.exportFmt() === 'csv'));
     await page.evaluate(() => {
-      window.__csvs = [];
-      URL.createObjectURL = function (blob) { blob.text().then(t => window.__csvs.push(t)); return 'blob:test'; };
+      window.__csvs = []; window.__xlsx = null;
+      URL.createObjectURL = function (blob) {
+        blob.text().then(t => window.__csvs.push(t));
+        blob.arrayBuffer().then(b => {
+          window.__xlsx = { head: Array.from(new Uint8Array(b).slice(0, 4)),
+                            txt: new TextDecoder().decode(b) };
+        });
+        return 'blob:test';
+      };
       HTMLAnchorElement.prototype.click = function () {};
-      document.getElementById('catExport').click();
     });
+    await page.click('#catExport + [data-exp-caret]');
+    await page.click('#expFmtMenu button[data-fmt="xlsx"]');
+    await page.evaluate(() => document.getElementById('catExport').click());
+    await waitFor(page, () => !!window.__xlsx, 8000, 'category xlsx');
+    const catXlsx = await page.evaluate(() => ({
+      head: window.__xlsx.head,
+      noWrap: window.__xlsx.txt.includes('wrapText="0"'),
+      fixedRow: window.__xlsx.txt.includes('customHeight="1"')
+    }));
+    chk('By Category Export View 切 Excel 导出（不自动换行、固定行高）',
+      catXlsx.head.join(',') === '80,75,3,4' && catXlsx.noWrap && catXlsx.fixedRow, catXlsx);
+    await page.click('#catExport + [data-exp-caret]');
+    await page.click('#expFmtMenu button[data-fmt="csv"]');
+    await page.evaluate(() => { window.__csvs = []; document.getElementById('catExport').click(); });
     await waitFor(page, () => (window.__csvs || []).length > 0, 8000, 'category csv');
     const csv = await page.evaluate(() => {
       const parseCsv = t => {

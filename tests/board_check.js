@@ -9,6 +9,7 @@
  */
 const puppeteer = require('puppeteer-core');
 const http = require('http');
+const zlib = require('zlib');
 /** Node 侧直连（不跟随重定向），避免在页面里 fetch 制造 404 console error */
 function httpStatus(path) {
   return new Promise(resolve => {
@@ -1196,6 +1197,27 @@ async function waitFor(pg, fn, timeout, label, arg) {
         getComputedStyle(document.getElementById('btnExport')).backgroundColor === 'rgb(255, 107, 18)'), acts);
     chk('6 个切片器等宽', acts.dw.length === 6 &&
       Math.max.apply(null, acts.dw) - Math.min.apply(null, acts.dw) <= 1, acts.dw);
+    /* Export View 格式选择：点击默认 CSV，可切 Excel（不自动换行） */
+    chk('Export View 有格式下拉（5 页均有，点击默认 CSV）',
+      await page.evaluate(() => document.querySelectorAll('[data-exp-caret]').length === 5 &&
+        !!document.getElementById('expFmtMenu') && window.BoardPages.exportFmt() === 'csv'));
+    await page.click('#btnExport + [data-exp-caret]');
+    const fmtMenu = await page.evaluate(() => {
+      const m = document.getElementById('expFmtMenu');
+      return { open: !m.hidden,
+               opts: [...m.querySelectorAll('button[data-fmt]')].map(b => b.dataset.fmt),
+               on: (m.querySelector('button.on') || {}).dataset && m.querySelector('button.on').dataset.fmt,
+               line: getComputedStyle(document.querySelector('#btnExport + [data-exp-caret]')).borderLeftWidth };
+    });
+    chk('格式下拉展开并列 Excel / CSV，CSV 默认高亮，无竖线分隔',
+      fmtMenu.open && fmtMenu.opts.join(',') === 'xlsx,csv' && fmtMenu.on === 'csv' &&
+      fmtMenu.line === '0px', fmtMenu);
+    await page.click('#expFmtMenu button[data-fmt="xlsx"]');
+    chk('可切换到 Excel 格式并记忆',
+      await page.evaluate(() => window.BoardPages.exportFmt() === 'xlsx' &&
+        localStorage.getItem('board.exportFmt') === 'xlsx'));
+    await page.click('#btnExport + [data-exp-caret]');
+    await page.click('#expFmtMenu button[data-fmt="csv"]');
     /* 其他页签的三段开关与 Export View 按钮须与 Overview 逐像素一致 */
     const sideCmp = await page.evaluate(() => {
       const pages = [['overview', '#fbarCapsule', '#btnReset', '#btnExport'],
@@ -1232,6 +1254,38 @@ async function waitFor(pg, fn, timeout, label, arg) {
           x.exp[1] === sideCmp[0].exp[1]))),
       sideCmp);
 
+    /* 导出反馈：正在导出 → 成功 / 失败 */
+    await page.evaluate(() => {
+      window.__toastLog = [];
+      const t = document.getElementById('toast');
+      new MutationObserver(() => {
+        if (t.classList.contains('on') && t.textContent) window.__toastLog.push(t.textContent);
+      }).observe(t, { attributes: true, childList: true, characterData: true });
+    });
+    await page.evaluate(() => document.getElementById('btnExport').click());
+    await waitFor(page, () => (window.__toastLog || []).some(x => /^Export successful/.test(x)),
+      30000, 'export success toast');
+    const expToasts = await page.evaluate(() => window.__toastLog.slice());
+    chk('Export View 有「正在导出」与「导出成功」提示',
+      expToasts.some(x => /^Exporting current view/.test(x)) &&
+      expToasts.some(x => /^Export successful/.test(x)), expToasts.slice(-4));
+    await page.evaluate(() => {
+      window.__toastLog = [];
+      window.__origFetch = window.fetch;
+      window.fetch = function () {
+        return Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('boom') });
+      };
+      document.getElementById('btnExport').click();
+    });
+    await waitFor(page, () => (window.__toastLog || []).some(x => /^Export failed/.test(x)),
+      8000, 'export fail toast');
+    const failToasts = await page.evaluate(() => {
+      window.fetch = window.__origFetch;
+      return window.__toastLog.slice();
+    });
+    chk('Export View 导出失败有提示',
+      failToasts.some(x => /^Export failed/.test(x)), failToasts.slice(-3));
+
     /* 导出改走 Node 直连：页面里 fetch 流式中止会刷 ERR_INCOMPLETE_CHUNKED_ENCODING，
        把「0 JS 报错」这条断言污染成假阳性 */
     function csvOf(p) {
@@ -1260,8 +1314,15 @@ async function waitFor(pg, fn, timeout, label, arg) {
     chk('明细 CSV 200', viewAll.s === 200, viewAll.s);
     chk('明细 CSV 行数 + 表头与库一致',
       viewAll.lines.length === Number(kv('txn').v) + 1, viewAll.lines.length + ' / ' + (Number(kv('txn').v) + 1));
-    chk('明细 CSV 表头含 No./Supplier/Amount', /No\./.test(viewAll.head) &&
-      /Supplier/.test(viewAll.head) && /Amount/.test(viewAll.head), viewAll.head);
+    chk('明细 CSV 表头含 No./Supplier/Amount 且 Company 拆中文名+英文简称两列',
+      /No\./.test(viewAll.head) && /Supplier/.test(viewAll.head) &&
+      /Amount/.test(viewAll.head) &&
+      ['Company', 'Company Abbr.'].every(h => viewAll.lines[0].split(',').includes(h)),
+      viewAll.lines[0]);
+    const vh = viewAll.lines[0].split(','), vr = viewAll.lines[1].split(',');
+    chk('明细 CSV Company=中文名、Company Abbr.=英文简称',
+      /[\u4e00-\u9fa5]/.test(vr[vh.indexOf('Company')]) &&
+      /^[A-Z0-9]+$/.test(vr[vh.indexOf('Company Abbr.')]), vr.slice(0, 6));
 
     const viewCat = await csvOf('/api/board/export.csv?fy=FY2627&cur=RMB&category=' +
       encodeURIComponent(BD.pareto.rows[0].k));
@@ -1275,12 +1336,19 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const expHead = dimsAll.lines[0].split(',');
     chk('Overview 导出=当前页面字段（含日期/品牌/公司/豁免理由/非豁免理由/PRPO金额/PO Paid/FC业务类别，无 Department / Sub-Category）',
       dimsAll.s === 200 &&
-      ['No.', 'Date', 'Company', 'Brand', 'Category', 'Sub-Cat.',
+      ['No.', 'Date', 'Fiscal Month', 'Company', 'Company Abbr.', 'Brand', 'Category', 'Sub-Cat.',
        'Internal', 'Principal', 'Closed', 'PA Appointed', 'Vehicle', 'PA Marketing',
        'Exemption Reason', 'Single Source Reason', 'PRPO Amount (RMB)', 'PO Paid (RMB)'].every(h => expHead.includes(h)) &&
       !expHead.includes('Department') && !expHead.includes('Sub-Category') &&
       dimsAll.lines.length === Number(kv('txn').v) + 1,
       [dimsAll.lines[0], dimsAll.lines.length]);
+    const dh = dimsAll.lines[0].split(','), dr = dimsAll.lines[1].split(',');
+    const fmSet = new Set(dimsAll.lines.slice(1).map(l => l.split(',')[dh.indexOf('Fiscal Month')]));
+    chk('Overview 导出 Fiscal Month 为 F2425 格式、Company 拆中文名 + 英文简称',
+      dr[dh.indexOf('Fiscal Month')] === 'F2627' && [...fmSet].every(v => /^F\d{4}$/.test(v)) &&
+      /[\u4e00-\u9fa5]/.test(dr[dh.indexOf('Company')]) &&
+      /^[A-Z0-9]+$/.test(dr[dh.indexOf('Company Abbr.')]),
+      [dr[dh.indexOf('Fiscal Month')], dr[dh.indexOf('Company')], dr[dh.indexOf('Company Abbr.')], [...fmSet]]);
     const dimsCat = await csvOf('/api/board/export.csv?fields=auto&fy=FY2627&cur=RMB&category=' +
       encodeURIComponent(BD.pareto.rows[0].k));
     chk('Overview 页面字段导出跟随筛选（行数减少、列数不超过全量）',
@@ -1290,6 +1358,35 @@ async function waitFor(pg, fn, timeout, label, arg) {
     const dimsRm = await csvOf('/api/board/export.csv?fields=auto&fy=FY2627&cur=RM');
     chk('Overview 页面字段导出跟随货币（PRPO Amount / PO Paid 标 RM）',
       /PRPO Amount \(RM\)/.test(dimsRm.head) && /PO Paid \(RM\)/.test(dimsRm.head), dimsRm.head);
+
+    /* Excel 导出：与 CSV 同口径，且显式 wrapText=0 + 固定行高（不撑大单元格） */
+    const xlsxRes = await new Promise(resolve => {
+      http.get(BASE + '/api/board/export.xlsx?fields=auto&fy=FY2627&cur=RMB&sort=date&dir=desc', r => {
+        const chunks = [];
+        r.on('data', c => chunks.push(c));
+        r.on('end', () => {
+          const buf = Buffer.concat(chunks);
+          let styles = '', sheet = '';
+          for (let o = 0; o + 30 <= buf.length; o++) {
+            if (buf.readUInt32LE(o) !== 0x04034b50) continue;
+            const method = buf.readUInt16LE(o + 8), sz = buf.readUInt32LE(o + 18);
+            const nl = buf.readUInt16LE(o + 26), nm = buf.slice(o + 30, o + 30 + nl).toString();
+            const body = buf.slice(o + 30 + nl, o + 30 + nl + sz);
+            const txt = method === 8 ? zlib.inflateRawSync(body).toString() : body.toString();
+            if (nm === 'xl/styles.xml') styles = txt;
+            if (nm === 'xl/worksheets/sheet1.xml') sheet = txt;
+          }
+          resolve({ s: r.statusCode, ct: r.headers['content-type'],
+                    zip: buf.slice(0, 2).toString() === 'PK', n: buf.length,
+                    noWrap: styles.includes('wrapText="0"'),
+                    fixedRow: sheet.includes('customHeight="1"'),
+                    dateCol: sheet.includes('width="14"') });
+        });
+      }).on('error', () => resolve({ s: 0 }));
+    });
+    chk('Overview Excel 导出 200、ZIP 格式、显式不自动换行 + 锁定行高 + Date 列宽',
+      xlsxRes.s === 200 && /spreadsheetml\.sheet/.test(xlsxRes.ct || '') &&
+      xlsxRes.zip && xlsxRes.noWrap && xlsxRes.fixedRow && xlsxRes.dateCol, xlsxRes);
 
     const legacy = await Promise.all([
       httpStatus('/dash/general'), httpStatus('/dash/analysis'),
